@@ -33,6 +33,7 @@ class AlunoModel {
   final String? tagAtualUid;
   final List<String> tagsAntigas;
   final String? avatarId;
+  final String? corCracha;
   final String? fotoBase64;
   final String nome;
   final String? turma;
@@ -46,6 +47,7 @@ class AlunoModel {
     String? tagAtualUid,
     List<String>? tagsAntigas,
     this.avatarId,
+    this.corCracha,
     this.fotoBase64,
     required this.nome,
     this.turma,
@@ -61,6 +63,7 @@ class AlunoModel {
         'tag_atual_uid': tagAtualUid ?? uid,
         'tags_antigas': jsonEncode(tagsAntigas),
         if (avatarId != null) 'avatar_id': avatarId,
+        if (corCracha != null) 'cor_cracha': corCracha,
         if (fotoBase64 != null) 'foto_base64': fotoBase64,
         'nome': nome,
         'turma': turma,
@@ -90,6 +93,7 @@ class AlunoModel {
       tagAtualUid: (map['tag_atual_uid'] as String?) ?? uidVal,
       tagsAntigas: tagsAntigasParsed,
       avatarId: map['avatar_id'] as String?,
+      corCracha: map['cor_cracha'] as String?,
       fotoBase64: map['foto_base64'] as String?,
       nome: (map['nome'] as String?) ?? 'Aluno',
       turma: map['turma'] as String?,
@@ -111,6 +115,7 @@ class AlunoModel {
     String? tagAtualUid,
     List<String>? tagsAntigas,
     String? avatarId,
+    String? corCracha,
     String? fotoBase64,
     String? nome,
     String? turma,
@@ -124,6 +129,7 @@ class AlunoModel {
       tagAtualUid: tagAtualUid ?? this.tagAtualUid,
       tagsAntigas: tagsAntigas ?? this.tagsAntigas,
       avatarId: avatarId ?? this.avatarId,
+      corCracha: corCracha ?? this.corCracha,
       fotoBase64: fotoBase64 ?? this.fotoBase64,
       nome: nome ?? this.nome,
       turma: turma ?? this.turma,

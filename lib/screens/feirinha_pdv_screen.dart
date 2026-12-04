@@ -1099,6 +1099,8 @@ class _FeirinhaPdvScreenState extends State<FeirinhaPdvScreen> {
             style: FilledButton.styleFrom(
               backgroundColor: Colors.amber,
               foregroundColor: Colors.black,
+              disabledBackgroundColor: Colors.grey.shade800,
+              disabledForegroundColor: Colors.grey.shade400,
             ),
             onPressed: _totalTalentos > 0 ? () => _abrirCheckout() : null,
             icon: const Icon(Icons.check),

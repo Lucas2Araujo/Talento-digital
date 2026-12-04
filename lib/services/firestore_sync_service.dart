@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../database/talentos_repository.dart';
 import '../firebase_options.dart';
+import 'firestore_rest_client.dart';
 
 class SyncResult {
   final bool sucesso;
@@ -81,16 +82,35 @@ class FirestoreSyncService {
 
   String? get ultimaSincronizacao => _prefs.getString(_lastSyncKey);
 
-  bool get isPlataformaSuportada {
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux) {
-      return false;
-    }
-    return true;
+  static bool get isDesktopRest =>
+      !kIsWeb &&
+      (defaultTargetPlatform == TargetPlatform.linux ||
+          defaultTargetPlatform == TargetPlatform.windows);
+
+  bool get isPlataformaSuportada => true;
+
+  FirestoreRestClient _createRestClient() {
+    return FirestoreRestClient(
+      projectId: DefaultFirebaseOptions.web.projectId,
+      apiKey: DefaultFirebaseOptions.web.apiKey,
+    );
   }
 
   /// Testa se a conexão com o Firestore está operacional
   Future<bool> testarConexao() async {
-    if (!isPlataformaSuportada) return false;
+    if (isDesktopRest) {
+      final client = _createRestClient();
+      try {
+        await client.listDocuments('alunos').timeout(const Duration(seconds: 5));
+        return true;
+      } catch (e) {
+        debugPrint('Firestore REST testarConexao: $e');
+        return false;
+      } finally {
+        client.close();
+      }
+    }
+
     await _garantirFirebase();
     try {
       final db = FirebaseFirestore.instance;
@@ -106,10 +126,8 @@ class FirestoreSyncService {
 
   /// Executa o ciclo de sincronização entre o SQLite Local e o Firestore
   Future<SyncResult> sincronizarTudo(TalentosRepository repo) async {
-    if (!isPlataformaSuportada) {
-      return SyncResult.offline(
-        'Ambiente Linux Desktop utiliza armazenamento SQLite local nativo.',
-      );
+    if (isDesktopRest) {
+      return _sincronizarViaRest(repo);
     }
 
     await _garantirFirebase();
@@ -222,6 +240,105 @@ class FirestoreSyncService {
     } catch (e, stack) {
       debugPrint('Erro sincronizar Firestore: $e\n$stack');
       return SyncResult.erro('Falha durante a sincronização com Firebase: $e');
+    }
+  }
+
+  Future<SyncResult> _sincronizarViaRest(TalentosRepository repo) async {
+    final client = _createRestClient();
+    try {
+      int alunosEnviados = 0;
+      int produtosEnviados = 0;
+      int transacoesEnviadas = 0;
+      int vendasEnviadas = 0;
+      int registrosRecebidos = 0;
+
+      // 1. PUSH: SQLite -> Firestore REST
+      final alunosPendentes = await repo.obterAlunosPendentes();
+      if (alunosPendentes.isNotEmpty) {
+        for (final a in alunosPendentes) {
+          final uid = a['uid'] as String;
+          final map = Map<String, dynamic>.from(a)..remove('synced');
+          await client.setDocument('alunos', uid, map);
+        }
+        await repo.marcarAlunosSincronizados(
+          alunosPendentes.map((a) => a['uid'] as String).toList(),
+        );
+        alunosEnviados = alunosPendentes.length;
+      }
+
+      final produtosPendentes = await repo.obterProdutosPendentes();
+      if (produtosPendentes.isNotEmpty) {
+        for (final p in produtosPendentes) {
+          final id = (p['id'] as num).toInt();
+          final map = Map<String, dynamic>.from(p)..remove('synced');
+          await client.setDocument('produtos', id.toString(), map);
+        }
+        await repo.marcarProdutosSincronizados(
+          produtosPendentes.map((p) => (p['id'] as num).toInt()).toList(),
+        );
+        produtosEnviados = produtosPendentes.length;
+      }
+
+      final transacoesPendentes = await repo.obterTransacoesPendentes();
+      if (transacoesPendentes.isNotEmpty) {
+        for (final t in transacoesPendentes) {
+          final id = t['id'] as String;
+          final map = Map<String, dynamic>.from(t)..remove('synced');
+          await client.setDocument('transacoes_saldo', id, map);
+        }
+        await repo.marcarTransacoesSincronizadas(
+          transacoesPendentes.map((t) => t['id'] as String).toList(),
+        );
+        transacoesEnviadas = transacoesPendentes.length;
+      }
+
+      final vendasPendentes = await repo.obterVendasPendentes();
+      if (vendasPendentes.isNotEmpty) {
+        for (final v in vendasPendentes) {
+          final id = v['id'] as String;
+          final map = Map<String, dynamic>.from(v)..remove('synced');
+          map['itens'] = await repo.obterItensVenda(id);
+          await client.setDocument('vendas', id, map);
+        }
+        await repo.marcarVendasSincronizadas(
+          vendasPendentes.map((v) => v['id'] as String).toList(),
+        );
+        vendasEnviadas = vendasPendentes.length;
+      }
+
+      // 2. PULL: Firestore REST -> SQLite
+      try {
+        final mapAlunos = await client.listDocuments('alunos');
+        registrosRecebidos += await repo.mesclarAlunosRemotos(mapAlunos);
+      } catch (e) {
+        debugPrint('Erro ao baixar alunos Firestore REST: $e');
+      }
+
+      try {
+        final mapProdutos = await client.listDocuments('produtos');
+        registrosRecebidos += await repo.mesclarProdutosRemotos(mapProdutos);
+      } catch (e) {
+        debugPrint('Erro ao baixar produtos Firestore REST: $e');
+      }
+
+      final nowIso = DateTime.now().toIso8601String();
+      await _prefs.setString(_lastSyncKey, nowIso);
+
+      return SyncResult(
+        sucesso: true,
+        offline: false,
+        mensagem: 'Sincronização Desktop (REST) concluída com sucesso!',
+        alunosEnviados: alunosEnviados,
+        produtosEnviados: produtosEnviados,
+        transacoesEnviadas: transacoesEnviadas,
+        vendasEnviadas: vendasEnviadas,
+        registrosRecebidos: registrosRecebidos,
+      );
+    } catch (e, stack) {
+      debugPrint('Erro sincronizar Firestore REST: $e\n$stack');
+      return SyncResult.erro('Falha na sincronização Desktop (REST): $e');
+    } finally {
+      client.close();
     }
   }
 }

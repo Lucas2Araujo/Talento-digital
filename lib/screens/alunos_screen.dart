@@ -5,6 +5,7 @@ import '../services/image_helper_service.dart';
 import '../services/nfc_usb_listener.dart';
 import '../services/pin_security_service.dart';
 import '../theme/adventure_theme.dart';
+import '../theme/app_themes.dart';
 import '../widgets/aluno_detalhes_modal.dart';
 import '../widgets/nova_tag_dialog.dart';
 import '../widgets/pin_auth_dialog.dart';
@@ -305,8 +306,11 @@ class _AlunosScreenState extends State<AlunosScreen> {
         ? _alunos
         : _alunos.where((a) => a.turma == _turmaFiltro).toList();
 
+    final theme = Theme.of(context);
+    final colorScheme = theme.colorScheme;
+
     return Scaffold(
-      backgroundColor: AdventureTheme.surface,
+      backgroundColor: theme.scaffoldBackgroundColor,
       body: SafeArea(
         child: Column(
           children: [
@@ -322,19 +326,19 @@ class _AlunosScreenState extends State<AlunosScreen> {
                     Icon(Icons.science, color: Colors.white, size: 18),
                     SizedBox(width: 8),
                     Text(
-                      '🧪 MODO DEMONSTRAÇÃO / TESTES ATIVO (Dados em memória)',
+                      'MODO DEMONSTRAÇÃO / TESTES ATIVO (Dados em memória)',
                       style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
                     ),
                   ],
                 ),
               ),
 
-            // 1. Header Unificado Stitch
+            // 1. Header Unificado
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: const BoxDecoration(
-                color: AdventureTheme.surface,
-                border: Border(bottom: BorderSide(color: AdventureTheme.woodBrown, width: 2.5)),
+              decoration: BoxDecoration(
+                color: colorScheme.surface,
+                border: Border(bottom: BorderSide(color: theme.dividerColor, width: 1)),
               ),
               child: Wrap(
                 alignment: WrapAlignment.spaceBetween,
@@ -454,7 +458,7 @@ class _AlunosScreenState extends State<AlunosScreen> {
                                 ),
                                 const SizedBox(width: 6),
                                 Text(
-                                  isProfessor ? 'Professor 🔓' : 'Consulta 🔒',
+                                  isProfessor ? 'Professor' : 'Consulta',
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.bold,
@@ -478,32 +482,41 @@ class _AlunosScreenState extends State<AlunosScreen> {
                           );
                         },
                       ),
-                      // Toggle de Tema (Claro / Escuro / Sistema)
-                      ValueListenableBuilder<ThemeMode>(
-                        valueListenable: AdventureTheme.themeModeNotifier,
-                        builder: (context, mode, _) {
-                          IconData icone;
-                          String tooltip;
-                          switch (mode) {
-                            case ThemeMode.system:
-                              icone = Icons.brightness_auto_rounded;
-                              tooltip = 'Tema: Automático (Sistema)';
-                              break;
-                            case ThemeMode.light:
-                              icone = Icons.light_mode_rounded;
-                              tooltip = 'Tema: Claro';
-                              break;
-                            case ThemeMode.dark:
-                              icone = Icons.dark_mode_rounded;
-                              tooltip = 'Tema: Escuro';
-                              break;
-                          }
-                          return IconButton(
-                            tooltip: tooltip,
-                            icon: Icon(icone, color: AdventureTheme.woodDark),
-                            onPressed: () {
-                              AdventureTheme.alternarTemaRapido();
-                            },
+                      // Seletor de Tema (Explorador / Oceano / Berry / Escuro)
+                      ValueListenableBuilder<AppThemeId>(
+                        valueListenable: ThemeController.instance,
+                        builder: (context, currentTheme, _) {
+                          return PopupMenuButton<AppThemeId>(
+                            tooltip: 'Tema: ${currentTheme.label}',
+                            icon: Icon(Icons.palette_rounded, color: colorScheme.primary),
+                            onSelected: (id) => ThemeController.instance.setTheme(id),
+                            itemBuilder: (context) => AppThemeId.values
+                                .map(
+                                  (t) => PopupMenuItem<AppThemeId>(
+                                    value: t,
+                                    child: Row(
+                                      children: [
+                                        Icon(
+                                          t.icon,
+                                          size: 18,
+                                          color: t == currentTheme
+                                              ? colorScheme.primary
+                                              : null,
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          t.label,
+                                          style: TextStyle(
+                                            fontWeight: t == currentTheme
+                                                ? FontWeight.bold
+                                                : FontWeight.normal,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                                .toList(),
                           );
                         },
                       ),

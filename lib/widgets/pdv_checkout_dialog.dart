@@ -69,21 +69,9 @@ class _PdvCheckoutDialogState extends State<PdvCheckoutDialog>
   Timer? _timerAutoRetorno;
   int _segundosRestantes = 4;
 
-  late final AnimationController _pulseController;
-  late final Animation<double> _pulseAnimation;
-
   @override
   void initState() {
     super.initState();
-
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1200),
-    )..repeat(reverse: true);
-
-    _pulseAnimation = Tween<double>(begin: 0.92, end: 1.08).animate(
-      CurvedAnimation(parent: _pulseController, curve: Curves.easeInOut),
-    );
 
     _nfcListener = NfcUsbListener(onTagScanned: _tratarTagLida);
     _nfcListener.start();
@@ -97,7 +85,6 @@ class _PdvCheckoutDialogState extends State<PdvCheckoutDialog>
   void dispose() {
     _nfcListener.stop();
     _timerAutoRetorno?.cancel();
-    _pulseController.dispose();
     _buscaNomeController.dispose();
     super.dispose();
   }
@@ -226,7 +213,7 @@ class _PdvCheckoutDialogState extends State<PdvCheckoutDialog>
   Widget build(BuildContext context) {
     return Dialog.fullscreen(
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 350),
+        duration: const Duration(milliseconds: 120),
         color: _calcularCorFundo(),
         child: SafeArea(
           child: Column(
@@ -377,21 +364,18 @@ class _PdvCheckoutDialogState extends State<PdvCheckoutDialog>
 
         const SizedBox(height: 28),
 
-        // Ícone Pulsante de NFC USB
-        ScaleTransition(
-          scale: _pulseAnimation,
-          child: Container(
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: Colors.amber.withValues(alpha: 0.12),
-              border: Border.all(color: Colors.amber.withValues(alpha: 0.3), width: 2),
-            ),
-            child: const Icon(
-              Icons.nfc_rounded,
-              size: 72,
-              color: Colors.amber,
-            ),
+        // Ícone de NFC USB (estático para máxima performance)
+        Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.amber.withValues(alpha: 0.12),
+            border: Border.all(color: Colors.amber.withValues(alpha: 0.3), width: 2),
+          ),
+          child: const Icon(
+            Icons.nfc_rounded,
+            size: 72,
+            color: Colors.amber,
           ),
         ),
 

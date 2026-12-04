@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 import 'database/app_database.dart';
 import 'database/talentos_repository.dart';
 import 'screens/alunos_screen.dart';
-import 'theme/adventure_theme.dart';
+import 'theme/app_themes.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   AppDatabase.setupPlatformDriver();
+  await ThemeController.instance.load();
 
   final appDatabase = AppDatabase();
   try {
@@ -28,15 +29,13 @@ class TalentoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<ThemeMode>(
-      valueListenable: AdventureTheme.themeModeNotifier,
-      builder: (context, themeMode, _) {
+    return ValueListenableBuilder<AppThemeId>(
+      valueListenable: ThemeController.instance,
+      builder: (context, themeId, _) {
         return MaterialApp(
           title: 'Talento Digital - Exploradores',
           debugShowCheckedModeBanner: false,
-          themeMode: themeMode,
-          theme: AdventureTheme.lightTheme,
-          darkTheme: AdventureTheme.darkTheme,
+          theme: AppThemes.getTheme(themeId),
           home: AlunosScreen(repository: repository),
         );
       },
