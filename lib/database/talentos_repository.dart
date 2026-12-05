@@ -1009,7 +1009,30 @@ class TalentosRepository {
     await batch.commit(noResult: true);
   }
 
-  /// Mescla alunos recebidos do Supabase com o banco local
+  bool _isRemoteNewer(String? remoteIso, String? localIso) {
+    final r = remoteIso != null ? DateTime.tryParse(remoteIso) : null;
+    final l = localIso != null ? DateTime.tryParse(localIso) : null;
+    if (r == null) return false;
+    if (l == null) return true;
+    return r.isAfter(l);
+  }
+
+  List<String> _parseTagsList(dynamic raw) {
+    if (raw is List) return raw.map((e) => e.toString()).toList();
+    if (raw is String && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is List) return decoded.map((e) => e.toString()).toList();
+      } catch (_) {}
+    }
+    return const [];
+  }
+
+  /// Mescla alunos recebidos do Firestore com o banco local aplicando resolução híbrida:
+  /// - Cadastro (nome, turma, avatar, foto, cor, ativo): Last-Write-Wins por `updated_at`
+  /// - `tags_antigas`: união de histórico local + remoto (nunca perde tags)
+  /// - `saldo_talentos`: se houver conflito (`local.synced == 0`), aplica o delta líquido
+  ///   das transações locais pendentes sobre o saldo remoto (respeitando saldo >= 0)
   Future<int> mesclarAlunosRemotos(List<Map<String, dynamic>> alunosRemotos) async {
     if (alunosRemotos.isEmpty) return 0;
     final db = await _db;
@@ -1020,43 +1043,138 @@ class TalentosRepository {
         final uid = remoto['uid'] as String?;
         if (uid == null) continue;
 
-        final local = await txn.query('alunos', where: 'uid = ?', whereArgs: [uid], limit: 1);
-        final tagsAntigasRemoto = remoto['tags_antigas'];
-        final String? tagsAntigasJson = tagsAntigasRemoto is String
-            ? tagsAntigasRemoto
-            : (tagsAntigasRemoto is List ? jsonEncode(tagsAntigasRemoto) : null);
+        final localRows = await txn.query(
+          'alunos',
+          where: 'uid = ?',
+          whereArgs: [uid],
+          limit: 1,
+        );
 
-        final avatarCfgRemoto = remoto['avatar_config'];
-        final String? avatarCfgJson = avatarCfgRemoto is String
-            ? avatarCfgRemoto
-            : (avatarCfgRemoto is Map ? jsonEncode(avatarCfgRemoto) : null);
+        final remoteTagsAntigas = _parseTagsList(remoto['tags_antigas']);
+        final remoteAvatarCfg = remoto['avatar_config'];
+        final String? remoteAvatarCfgJson = remoteAvatarCfg is String
+            ? remoteAvatarCfg
+            : (remoteAvatarCfg is Map ? jsonEncode(remoteAvatarCfg) : null);
+        final remoteUpdatedAt = (remoto['updated_at'] as String?) ?? _nowIso();
+        final remoteSaldo = (remoto['saldo_talentos'] as num?)?.toInt() ?? 0;
 
-        final dadosParaSalvar = <String, dynamic>{
-          'uid': uid,
-          'tag_atual_uid': (remoto['tag_atual_uid'] as String?) ?? uid,
-          'tags_antigas': ?tagsAntigasJson,
-          if (remoto.containsKey('avatar_id')) 'avatar_id': remoto['avatar_id'],
-          'avatar_config': ?avatarCfgJson,
-          if (remoto.containsKey('cor_cracha')) 'cor_cracha': remoto['cor_cracha'],
-          if (remoto.containsKey('foto_base64')) 'foto_base64': remoto['foto_base64'],
-          'nome': remoto['nome'] ?? 'Aluno',
-          'turma': remoto['turma'],
-          'saldo_talentos': (remoto['saldo_talentos'] as num?)?.toInt() ?? 0,
-          'ativo': (remoto['ativo'] == true || remoto['ativo'] == 1) ? 1 : 0,
-          'updated_at': remoto['updated_at'] ?? _nowIso(),
-          'synced': 1,
-        };
-
-        if (local.isEmpty) {
-          await txn.insert('alunos', dadosParaSalvar);
+        if (localRows.isEmpty) {
+          final dadosNovo = <String, dynamic>{
+            'uid': uid,
+            'tag_atual_uid': (remoto['tag_atual_uid'] as String?) ?? uid,
+            'tags_antigas': jsonEncode(remoteTagsAntigas),
+            if (remoto.containsKey('avatar_id')) 'avatar_id': remoto['avatar_id'],
+            'avatar_config': ?remoteAvatarCfgJson,
+            if (remoto.containsKey('cor_cracha')) 'cor_cracha': remoto['cor_cracha'],
+            if (remoto.containsKey('foto_base64')) 'foto_base64': remoto['foto_base64'],
+            'nome': remoto['nome'] ?? 'Aluno',
+            'turma': remoto['turma'],
+            'saldo_talentos': remoteSaldo < 0 ? 0 : remoteSaldo,
+            'ativo': (remoto['ativo'] == true || remoto['ativo'] == 1) ? 1 : 0,
+            'updated_at': remoteUpdatedAt,
+            'synced': 1,
+          };
+          await txn.insert('alunos', dadosNovo);
           alterados++;
-        } else {
-          // Se o local já está sincronizado ou o remoto tem data mais recente, atualiza
-          final localSynced = (local.first['synced'] as num?)?.toInt() ?? 0;
-          if (localSynced == 1) {
-            await txn.update('alunos', dadosParaSalvar, where: 'uid = ?', whereArgs: [uid]);
+          continue;
+        }
+
+        final local = localRows.first;
+        final localSynced = (local['synced'] as num?)?.toInt() ?? 0;
+        final localUpdatedAt = local['updated_at'] as String?;
+        final remoteNewer = _isRemoteNewer(remoteUpdatedAt, localUpdatedAt);
+
+        // União de tags_antigas (sempre preserva histórico de ambos os dispositivos)
+        final localTagsAntigas = _parseTagsList(local['tags_antigas']);
+        final tagAtivaEscolhida = remoteNewer
+            ? ((remoto['tag_atual_uid'] as String?) ?? (local['tag_atual_uid'] as String?) ?? uid)
+            : ((local['tag_atual_uid'] as String?) ?? (remoto['tag_atual_uid'] as String?) ?? uid);
+        final tagsUnidas = <String>{
+          ...localTagsAntigas,
+          ...remoteTagsAntigas,
+        }..remove(tagAtivaEscolhida);
+
+        if (localSynced == 1) {
+          // Local sem alterações pendentes: aceita remoto se for mais recente ou igual
+          if (remoteNewer || remoteUpdatedAt == localUpdatedAt) {
+            await txn.update(
+              'alunos',
+              <String, dynamic>{
+                'tag_atual_uid': tagAtivaEscolhida,
+                'tags_antigas': jsonEncode(tagsUnidas.toList()),
+                if (remoto.containsKey('avatar_id')) 'avatar_id': remoto['avatar_id'],
+                'avatar_config': ?remoteAvatarCfgJson,
+                if (remoto.containsKey('cor_cracha')) 'cor_cracha': remoto['cor_cracha'],
+                if (remoto.containsKey('foto_base64')) 'foto_base64': remoto['foto_base64'],
+                'nome': remoto['nome'] ?? local['nome'] ?? 'Aluno',
+                'turma': remoto['turma'],
+                'saldo_talentos': remoteSaldo < 0 ? 0 : remoteSaldo,
+                'ativo': (remoto['ativo'] == true || remoto['ativo'] == 1) ? 1 : 0,
+                'updated_at': remoteUpdatedAt,
+                'synced': 1,
+              },
+              where: 'uid = ?',
+              whereArgs: [uid],
+            );
             alterados++;
           }
+        } else {
+          // CONFLITO REAL (local.synced == 0): reconciliação híbrida segura
+          // 1. Calcula delta líquido das transações locais pendentes deste aluno
+          final txPendentes = await txn.query(
+            'transacoes_saldo',
+            where: 'aluno_uid = ? AND synced = 0',
+            whereArgs: [uid],
+          );
+          int deltaLocal = 0;
+          for (final tx in txPendentes) {
+            final tipo = (tx['tipo'] as String?) ?? 'ENTRADA';
+            final qtd = (tx['quantidade'] as num?)?.toInt() ?? 0;
+            deltaLocal += (tipo == 'SAIDA') ? -qtd : qtd;
+          }
+
+          final localSaldo = (local['saldo_talentos'] as num?)?.toInt() ?? 0;
+          final int saldoReconciliado;
+          if (txPendentes.isNotEmpty) {
+            final calculado = remoteSaldo + deltaLocal;
+            saldoReconciliado = calculado < 0 ? 0 : calculado;
+          } else {
+            saldoReconciliado = remoteNewer ? (remoteSaldo < 0 ? 0 : remoteSaldo) : localSaldo;
+          }
+
+          // 2. Dados cadastrais via Last-Write-Wins por updated_at
+          final dadosReconciliados = <String, dynamic>{
+            'tag_atual_uid': tagAtivaEscolhida,
+            'tags_antigas': jsonEncode(tagsUnidas.toList()),
+            'nome': remoteNewer ? (remoto['nome'] ?? local['nome']) : local['nome'],
+            'turma': remoteNewer ? remoto['turma'] : local['turma'],
+            'avatar_id': remoteNewer
+                ? (remoto.containsKey('avatar_id') ? remoto['avatar_id'] : local['avatar_id'])
+                : local['avatar_id'],
+            'avatar_config': remoteNewer
+                ? (remoteAvatarCfgJson ?? local['avatar_config'])
+                : local['avatar_config'],
+            'cor_cracha': remoteNewer
+                ? (remoto.containsKey('cor_cracha') ? remoto['cor_cracha'] : local['cor_cracha'])
+                : local['cor_cracha'],
+            'foto_base64': remoteNewer
+                ? (remoto.containsKey('foto_base64') ? remoto['foto_base64'] : local['foto_base64'])
+                : local['foto_base64'],
+            'ativo': remoteNewer
+                ? ((remoto['ativo'] == true || remoto['ativo'] == 1) ? 1 : 0)
+                : local['ativo'],
+            'saldo_talentos': saldoReconciliado,
+            'updated_at': _nowIso(),
+            'synced': 0, // Mantém pendente para enviar estado reconciliado ao Firestore
+          };
+
+          await txn.update(
+            'alunos',
+            dadosReconciliados,
+            where: 'uid = ?',
+            whereArgs: [uid],
+          );
+          alterados++;
         }
       }
     });
@@ -1064,7 +1182,7 @@ class TalentosRepository {
     return alterados;
   }
 
-  /// Mescla produtos recebidos do Supabase com o banco local
+  /// Mescla produtos recebidos do Firestore com o banco local (Last-Write-Wins por `updated_at`)
   Future<int> mesclarProdutosRemotos(List<Map<String, dynamic>> produtosRemotos) async {
     if (produtosRemotos.isEmpty) return 0;
     final db = await _db;
@@ -1075,7 +1193,8 @@ class TalentosRepository {
         final id = (remoto['id'] as num?)?.toInt();
         if (id == null) continue;
 
-        final local = await txn.query('produtos', where: 'id = ?', whereArgs: [id], limit: 1);
+        final localRows = await txn.query('produtos', where: 'id = ?', whereArgs: [id], limit: 1);
+        final remoteUpdatedAt = (remoto['updated_at'] as String?) ?? _nowIso();
         final dadosParaSalvar = <String, dynamic>{
           'id': id,
           if (remoto.containsKey('icone_id')) 'icone_id': remoto['icone_id'],
@@ -1084,16 +1203,18 @@ class TalentosRepository {
           'valor_talentos': (remoto['valor_talentos'] as num?)?.toInt() ?? 1,
           'estoque': (remoto['estoque'] as num?)?.toInt() ?? 0,
           'esgotado': (remoto['esgotado'] == true || remoto['esgotado'] == 1) ? 1 : 0,
-          'updated_at': remoto['updated_at'] ?? _nowIso(),
+          'updated_at': remoteUpdatedAt,
           'synced': 1,
         };
 
-        if (local.isEmpty) {
+        if (localRows.isEmpty) {
           await txn.insert('produtos', dadosParaSalvar);
           alterados++;
         } else {
-          final localSynced = (local.first['synced'] as num?)?.toInt() ?? 0;
-          if (localSynced == 1) {
+          final local = localRows.first;
+          final localSynced = (local['synced'] as num?)?.toInt() ?? 0;
+          final remoteNewer = _isRemoteNewer(remoteUpdatedAt, local['updated_at'] as String?);
+          if (localSynced == 1 || remoteNewer) {
             await txn.update('produtos', dadosParaSalvar, where: 'id = ?', whereArgs: [id]);
             alterados++;
           }

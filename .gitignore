@@ -50,3 +50,7 @@ app.*.map.json
 
 # Pacote bruto de avatares (os PNGs usados já estão em assets/avatars/ e assets/avatars_square/)
 kenney_animal-pack-remastered/
+
+# Segredos locais do Firebase (nunca versionar)
+android/app/google-services.json
+.env.firebase.json

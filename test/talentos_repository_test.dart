@@ -545,5 +545,51 @@ void main() {
       expect(header, equals('%PDF-1.4'));
       expect(tail.trim(), equals('%%EOF'));
     });
+
+    test('mesclarAlunosRemotos resolve conflito offline: delta de saldo + LWW + união de tags_antigas', () async {
+      // Estado local inicial (saldo 10, tag antiga local TAG_LOCAL)
+      await repo.cadastrarAluno(AlunoModel(
+        uid: 'CONFLITO_1',
+        tagAtualUid: 'TAG_ATUAL',
+        tagsAntigas: ['TAG_LOCAL'],
+        nome: 'Ana',
+        turma: 'Primários',
+        saldoTalentos: 10,
+        updatedAt: '2026-12-04T10:00:00.000Z',
+        synced: true,
+      ));
+
+      // Dispositivo local offline adiciona +5 talentos (fica saldo 15, synced=0, tx pendente +5)
+      await repo.adicionarTalentos(
+        alunoUid: 'CONFLITO_1',
+        quantidade: 5,
+        motivo: 'Presença offline',
+      );
+
+      // Enquanto isso, outro dispositivo alterou na nuvem: saldo foi para 25, turma para Juvenis (mais recente) e arquivou TAG_REMOTA
+      await repo.mesclarAlunosRemotos([
+        {
+          'uid': 'CONFLITO_1',
+          'tag_atual_uid': 'TAG_ATUAL',
+          'tags_antigas': ['TAG_REMOTA'],
+          'nome': 'Ana',
+          'turma': 'Juvenis',
+          'saldo_talentos': 25,
+          'ativo': 1,
+          'updated_at': DateTime.now().add(const Duration(minutes: 5)).toIso8601String(),
+        },
+      ]);
+
+      final reconciliado = await repo.buscarAlunoPorUid('CONFLITO_1');
+      expect(reconciliado, isNotNull);
+      // Saldo reconciliado = 25 (remoto) + 5 (delta local pendente) = 30!
+      expect(reconciliado!.saldoTalentos, equals(30));
+      // LWW por updated_at: turma mais recente (remota) venceu
+      expect(reconciliado.turma, equals('Juvenis'));
+      // União de tags_antigas: preserva ambas!
+      expect(reconciliado.tagsAntigas, containsAll(['TAG_LOCAL', 'TAG_REMOTA']));
+      // Continua synced=false para subir o saldo reconciliado no PUSH seguinte
+      expect(reconciliado.synced, isFalse);
+    });
   });
 }

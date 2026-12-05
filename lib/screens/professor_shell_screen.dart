@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../database/talentos_repository.dart';
+import '../services/firestore_sync_service.dart';
 import '../services/pin_security_service.dart';
 import '../theme/app_themes.dart';
 import 'admin_painel_dialog.dart';
@@ -170,10 +171,59 @@ class _ProfessorShellScreenState extends State<ProfessorShellScreen> {
                       onSelectionChanged: (sel) => _selecionarAba(sel.first),
                     ),
 
-                    // Ações do Professor: Tema, Admin e Voltar ao Modo Totem
+                    // Ações do Professor: Sync, Tema, Admin e Voltar ao Modo Totem
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
+                        ValueListenableBuilder<AutoSyncStatus>(
+                          valueListenable: AutoSyncController.instance,
+                          builder: (_, status, _) {
+                            final (icon, color, tooltip) = switch (status) {
+                              AutoSyncStatus.synced => (
+                                  Icons.cloud_done_outlined,
+                                  Colors.green,
+                                  'Sincronizado com Firebase (toque para atualizar)',
+                                ),
+                              AutoSyncStatus.pending => (
+                                  Icons.cloud_upload_outlined,
+                                  Colors.amber.shade700,
+                                  'Registros pendentes (toque para sincronizar)',
+                                ),
+                              AutoSyncStatus.syncing => (
+                                  Icons.sync_rounded,
+                                  cs.primary,
+                                  'Sincronizando...',
+                                ),
+                              AutoSyncStatus.offline => (
+                                  Icons.cloud_off_outlined,
+                                  cs.onSurfaceVariant,
+                                  'Offline / cache local ativo (toque para tentar sincronizar)',
+                                ),
+                            };
+                            return IconButton(
+                              tooltip: tooltip,
+                              onPressed: status == AutoSyncStatus.syncing
+                                  ? null
+                                  : () async {
+                                      await AutoSyncController.instance
+                                          .syncNow(widget.repository);
+                                      if (mounted) {
+                                        setState(() => _refreshNonce++);
+                                      }
+                                    },
+                              icon: status == AutoSyncStatus.syncing
+                                  ? SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: cs.primary,
+                                      ),
+                                    )
+                                  : Icon(icon, color: color, size: 22),
+                            );
+                          },
+                        ),
                         ValueListenableBuilder<AppThemeConfig>(
                           valueListenable: ThemeController.instance,
                           builder: (_, cfg, _) => IconButton(

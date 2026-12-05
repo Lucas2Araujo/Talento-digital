@@ -145,7 +145,27 @@ class FirestoreSyncService {
       int registrosRecebidos = 0;
 
       // ------------------------------------------
-      // 1. PUSH: SQLite -> Firestore
+      // 1. PULL + RECONCILIAÇÃO DE CONFLITOS: Firestore -> SQLite
+      // (Executado antes do PUSH para reconciliar saldos/cadastros sem sobrescrever outros dispositivos)
+      // ------------------------------------------
+      try {
+        final alunosSnap = await db.collection('alunos').get();
+        final mapAlunos = alunosSnap.docs.map((d) => d.data()).toList();
+        registrosRecebidos += await repo.mesclarAlunosRemotos(mapAlunos);
+      } catch (e) {
+        debugPrint('Erro ao baixar alunos Firestore: $e');
+      }
+
+      try {
+        final produtosSnap = await db.collection('produtos').get();
+        final mapProdutos = produtosSnap.docs.map((d) => d.data()).toList();
+        registrosRecebidos += await repo.mesclarProdutosRemotos(mapProdutos);
+      } catch (e) {
+        debugPrint('Erro ao baixar produtos Firestore: $e');
+      }
+
+      // ------------------------------------------
+      // 2. PUSH: SQLite (já reconciliado) -> Firestore
       // ------------------------------------------
       final alunosPendentes = await repo.obterAlunosPendentes();
       if (alunosPendentes.isNotEmpty) {
@@ -205,25 +225,6 @@ class FirestoreSyncService {
         vendasEnviadas = vendasPendentes.length;
       }
 
-      // ------------------------------------------
-      // 2. PULL: Firestore -> SQLite
-      // ------------------------------------------
-      try {
-        final alunosSnap = await db.collection('alunos').get();
-        final mapAlunos = alunosSnap.docs.map((d) => d.data()).toList();
-        registrosRecebidos += await repo.mesclarAlunosRemotos(mapAlunos);
-      } catch (e) {
-        debugPrint('Erro ao baixar alunos Firestore: $e');
-      }
-
-      try {
-        final produtosSnap = await db.collection('produtos').get();
-        final mapProdutos = produtosSnap.docs.map((d) => d.data()).toList();
-        registrosRecebidos += await repo.mesclarProdutosRemotos(mapProdutos);
-      } catch (e) {
-        debugPrint('Erro ao baixar produtos Firestore: $e');
-      }
-
       final nowIso = DateTime.now().toIso8601String();
       await _prefs.setString(_lastSyncKey, nowIso);
 
@@ -252,7 +253,22 @@ class FirestoreSyncService {
       int vendasEnviadas = 0;
       int registrosRecebidos = 0;
 
-      // 1. PUSH: SQLite -> Firestore REST
+      // 1. PULL + RECONCILIAÇÃO DE CONFLITOS: Firestore REST -> SQLite
+      try {
+        final mapAlunos = await client.listDocuments('alunos');
+        registrosRecebidos += await repo.mesclarAlunosRemotos(mapAlunos);
+      } catch (e) {
+        debugPrint('Erro ao baixar alunos Firestore REST: $e');
+      }
+
+      try {
+        final mapProdutos = await client.listDocuments('produtos');
+        registrosRecebidos += await repo.mesclarProdutosRemotos(mapProdutos);
+      } catch (e) {
+        debugPrint('Erro ao baixar produtos Firestore REST: $e');
+      }
+
+      // 2. PUSH: SQLite (já reconciliado) -> Firestore REST
       final alunosPendentes = await repo.obterAlunosPendentes();
       if (alunosPendentes.isNotEmpty) {
         for (final a in alunosPendentes) {
@@ -306,21 +322,6 @@ class FirestoreSyncService {
         vendasEnviadas = vendasPendentes.length;
       }
 
-      // 2. PULL: Firestore REST -> SQLite
-      try {
-        final mapAlunos = await client.listDocuments('alunos');
-        registrosRecebidos += await repo.mesclarAlunosRemotos(mapAlunos);
-      } catch (e) {
-        debugPrint('Erro ao baixar alunos Firestore REST: $e');
-      }
-
-      try {
-        final mapProdutos = await client.listDocuments('produtos');
-        registrosRecebidos += await repo.mesclarProdutosRemotos(mapProdutos);
-      } catch (e) {
-        debugPrint('Erro ao baixar produtos Firestore REST: $e');
-      }
-
       final nowIso = DateTime.now().toIso8601String();
       await _prefs.setString(_lastSyncKey, nowIso);
 
@@ -340,5 +341,86 @@ class FirestoreSyncService {
     } finally {
       client.close();
     }
+  }
+}
+
+enum AutoSyncStatus { synced, pending, syncing, offline }
+
+/// Controlador leve de sincronização automática em segundo plano:
+/// - Sync silencioso ~2s após abrir o app
+/// - A cada 60s se houver registros pendentes
+/// - A cada 3 min para puxar atualizações de outros dispositivos
+/// - Ignora Modo Sandbox e evita execuções concorrentes
+class AutoSyncController extends ValueNotifier<AutoSyncStatus> {
+  static final AutoSyncController instance = AutoSyncController._();
+
+  AutoSyncController._() : super(AutoSyncStatus.synced);
+
+  Timer? _periodicTimer;
+  Timer? _initialTimer;
+  bool _running = false;
+  int _tickCount = 0;
+
+  void start(TalentosRepository repo) {
+    stop();
+    _initialTimer = Timer(const Duration(seconds: 2), () {
+      unawaited(syncNow(repo, silent: true));
+    });
+
+    _periodicTimer = Timer.periodic(const Duration(seconds: 60), (_) async {
+      _tickCount++;
+      if (repo.isSandboxMode || _running) return;
+      try {
+        final pendentes = await repo.contarTotalPendentesSincronizacao();
+        if (pendentes > 0) {
+          value = AutoSyncStatus.pending;
+          await syncNow(repo, silent: true);
+        } else if (_tickCount % 3 == 0) {
+          // A cada 3 minutos faz pull de novidades de outros dispositivos
+          await syncNow(repo, silent: true);
+        }
+      } catch (_) {}
+    });
+  }
+
+  Future<SyncResult?> syncNow(
+    TalentosRepository repo, {
+    bool silent = false,
+  }) async {
+    if (repo.isSandboxMode || _running) return null;
+
+    // Sem chave configurada (ex: dev local sem --dart-define), fica offline silenciosamente
+    if (DefaultFirebaseOptions.web.apiKey.isEmpty &&
+        DefaultFirebaseOptions.android.apiKey.isEmpty) {
+      value = AutoSyncStatus.offline;
+      return null;
+    }
+
+    _running = true;
+    value = AutoSyncStatus.syncing;
+    try {
+      final service = await FirestoreSyncService.getInstance();
+      final result = await service.sincronizarTudo(repo);
+      if (result.sucesso) {
+        final restantes = await repo.contarTotalPendentesSincronizacao();
+        value = restantes > 0 ? AutoSyncStatus.pending : AutoSyncStatus.synced;
+      } else {
+        value = AutoSyncStatus.offline;
+      }
+      return result;
+    } catch (e) {
+      if (!silent) debugPrint('AutoSyncController erro: $e');
+      value = AutoSyncStatus.offline;
+      return null;
+    } finally {
+      _running = false;
+    }
+  }
+
+  void stop() {
+    _initialTimer?.cancel();
+    _periodicTimer?.cancel();
+    _initialTimer = null;
+    _periodicTimer = null;
   }
 }

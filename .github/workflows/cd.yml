@@ -51,8 +51,18 @@ jobs:
       - name: Install Dependencies
         run: flutter pub get
 
+      - name: Restore google-services.json from Secret
+        env:
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON_BASE64" ]; then
+            echo "Erro: secret GOOGLE_SERVICES_JSON_BASE64 não configurado no repositório."
+            exit 1
+          fi
+          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+
       - name: Build Android Split APKs
-        run: flutter build apk --split-per-abi --release
+        run: flutter build apk --split-per-abi --release --dart-define=FIREBASE_ANDROID_API_KEY=${{ secrets.FIREBASE_ANDROID_API_KEY }} --dart-define=FIREBASE_WEB_API_KEY=${{ secrets.FIREBASE_WEB_API_KEY }}
 
       - name: Filter Out x86_64 (Keep only armv7 and armv8)
         run: |

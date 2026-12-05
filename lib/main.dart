@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'database/app_database.dart';
 import 'database/talentos_repository.dart';
 import 'screens/totem_screen.dart';
+import 'services/firestore_sync_service.dart';
 import 'services/sound_service.dart';
 import 'theme/app_themes.dart';
 import 'theme/totem_skins/totem_animation.dart';
@@ -24,6 +25,7 @@ void main() async {
   }
 
   final repository = TalentosRepository(appDatabase);
+  AutoSyncController.instance.start(repository);
 
   runApp(TalentoApp(repository: repository));
 }
