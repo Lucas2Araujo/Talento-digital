@@ -34,7 +34,17 @@ jobs:
         run: flutter pub get
 
       - name: Build Linux Release
-        run: flutter build linux --release --dart-define=FIREBASE_WEB_API_KEY=${{ secrets.FIREBASE_WEB_API_KEY }}
+        env:
+          CFLAGS: "-march=x86-64 -mtune=generic"
+          CXXFLAGS: "-march=x86-64 -mtune=generic"
+        run: |
+          flutter build linux --release --dart-define=FIREBASE_WEB_API_KEY=${{ secrets.FIREBASE_WEB_API_KEY }}
+          echo "Verificando nivel de ISA x86-64 (compatibilidade Intel Atom)..."
+          readelf -n build/linux/x64/release/bundle/talento_digital || true
+          if readelf -n build/linux/x64/release/bundle/talento_digital | grep -Eq "x86-64-v[234]"; then
+            echo "ERRO: binario exige ISA superior a x86-64 baseline!"
+            exit 1
+          fi
 
       - name: Package Linux Bundle (tar.gz + AppImage)
         run: |

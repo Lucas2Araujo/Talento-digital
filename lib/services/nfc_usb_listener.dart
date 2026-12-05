@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
 import 'package:nfc_manager/nfc_manager.dart';
 import 'package:nfc_manager/nfc_manager_android.dart';
 import 'web_nfc_helper.dart';
@@ -8,7 +10,8 @@ typedef OnNfcTagScanned = void Function(String uid);
 
 /// Serviço híbrido para capturar eventos de NFC:
 /// 1. Hardware HID USB (Web, Desktop e Android com adaptador USB-OTG ou Hub).
-/// 2. Antena NFC interna nativa do celular (Android via nfc_manager lendo o hardware UID).
+/// 2. Antena NFC interna nativa do celular (Android via Reader Mode puro,
+///    sobrepondo o dispatcher do sistema e extraindo apenas o hardware UID).
 ///
 /// Utiliza pilha LIFO de inscritos: apenas o ouvinte mais recente (topo da navegação/modal atual)
 /// recebe o evento da tag, impedindo que telas de fundo interfiram ou fechem diálogos ativos.
@@ -16,6 +19,12 @@ class NfcUsbListener {
   static final List<OnNfcTagScanned> _subscribers = [];
   static bool _keyboardHandlerAttached = false;
   static bool _nativeAndroidNfcActive = false;
+  static Future<void> _nfcOpQueue = Future<void>.value();
+  static _NfcLifecycleObserver? _lifecycleObserver;
+  static StreamSubscription<NfcAdapterStateAndroid>? _adapterStateSub;
+  static String? _lastNativeUid;
+  static DateTime? _lastNativeScanAt;
+
   static final StringBuffer _buffer = StringBuffer();
   static DateTime? _lastCharTime;
 
@@ -36,8 +45,9 @@ class NfcUsbListener {
 
     if (kIsWeb) {
       registerWebNfcCallback(_dispatchToTopSubscriber);
-    } else if (defaultTargetPlatform == TargetPlatform.android && !_nativeAndroidNfcActive) {
-      _startNativeAndroidNfc();
+    } else if (defaultTargetPlatform == TargetPlatform.android) {
+      _ensureAndroidObservers();
+      _scheduleNativeAndroidNfcSync();
     }
   }
 
@@ -54,9 +64,8 @@ class NfcUsbListener {
       }
       if (kIsWeb) {
         registerWebNfcCallback(null);
-      } else if (defaultTargetPlatform == TargetPlatform.android && _nativeAndroidNfcActive) {
-        _nativeAndroidNfcActive = false;
-        NfcManager.instance.stopSession().catchError((_) {});
+      } else if (defaultTargetPlatform == TargetPlatform.android) {
+        _scheduleNativeAndroidNfcSync();
       }
     }
   }
@@ -67,30 +76,83 @@ class NfcUsbListener {
     }
   }
 
-  static Future<void> _startNativeAndroidNfc() async {
-    try {
-      final availability = await NfcManager.instance.checkAvailability();
-      if (availability != NfcAvailability.enabled) return;
+  static void _ensureAndroidObservers() {
+    if (_lifecycleObserver == null) {
+      _lifecycleObserver = _NfcLifecycleObserver();
+      WidgetsBinding.instance.addObserver(_lifecycleObserver!);
+    }
+    _adapterStateSub ??= NfcManagerAndroid.instance.onStateChanged.listen((state) {
+      if (state == NfcAdapterStateAndroid.on && _subscribers.isNotEmpty) {
+        _scheduleNativeAndroidNfcSync(forceRestart: true);
+      } else if (state == NfcAdapterStateAndroid.off) {
+        _nativeAndroidNfcActive = false;
+      }
+    });
+  }
 
-      _nativeAndroidNfcActive = true;
-      await NfcManager.instance.startSession(
-        pollingOptions: {NfcPollingOption.iso14443, NfcPollingOption.iso15693},
-        onDiscovered: (NfcTag tag) async {
-          final tagAndroid = NfcTagAndroid.from(tag);
-          if (tagAndroid != null && tagAndroid.id.isNotEmpty) {
+  /// Serializa enable/disable do Reader Mode nativo para evitar race conditions
+  /// ao abrir modais, trocar de abas ou retornar do background no Android.
+  static void _scheduleNativeAndroidNfcSync({bool forceRestart = false}) {
+    _nfcOpQueue = _nfcOpQueue.then((_) async {
+      if (_subscribers.isEmpty) {
+        if (_nativeAndroidNfcActive) {
+          _nativeAndroidNfcActive = false;
+          try {
+            await NfcManagerAndroid.instance.disableReaderMode();
+          } catch (_) {}
+        }
+        return;
+      }
+
+      if (_nativeAndroidNfcActive && !forceRestart) {
+        return;
+      }
+
+      try {
+        final isEnabled = await NfcManagerAndroid.instance.isEnabled();
+        if (!isEnabled || _subscribers.isEmpty) {
+          _nativeAndroidNfcActive = false;
+          return;
+        }
+
+        // Reader Mode puro com skipNdefCheck: sobrepõe o sistema Android
+        // (sem popup/leitura NDEF) e entrega imediatamente o hardware UID.
+        await NfcManagerAndroid.instance.enableReaderMode(
+          flags: const {
+            NfcReaderFlagAndroid.nfcA,
+            NfcReaderFlagAndroid.nfcB,
+            NfcReaderFlagAndroid.nfcF,
+            NfcReaderFlagAndroid.nfcV,
+            NfcReaderFlagAndroid.nfcBarcode,
+            NfcReaderFlagAndroid.skipNdefCheck,
+          },
+          onTagDiscovered: (NfcTag tag) {
+            final tagAndroid = NfcTagAndroid.from(tag);
+            if (tagAndroid == null || tagAndroid.id.isEmpty) return;
             final uid = tagAndroid.id
                 .map((e) => e.toRadixString(16).padLeft(2, '0'))
                 .join()
                 .toUpperCase();
-            if (uid.isNotEmpty) {
-              _dispatchToTopSubscriber(uid);
+            if (uid.isEmpty) return;
+
+            final now = DateTime.now();
+            if (_lastNativeUid == uid &&
+                _lastNativeScanAt != null &&
+                now.difference(_lastNativeScanAt!) < const Duration(milliseconds: 600)) {
+              return;
             }
-          }
-        },
-      );
-    } catch (e) {
-      debugPrint('Erro ao iniciar NFC nativo Android: $e');
-    }
+            _lastNativeUid = uid;
+            _lastNativeScanAt = now;
+
+            _dispatchToTopSubscriber(uid);
+          },
+        );
+        _nativeAndroidNfcActive = true;
+      } catch (e) {
+        _nativeAndroidNfcActive = false;
+        debugPrint('Erro ao iniciar NFC Reader Mode Android: $e');
+      }
+    });
   }
 
   static bool _handleGlobalKeyEvent(KeyEvent event) {
@@ -185,5 +247,17 @@ class NfcUsbListener {
   /// Método para simulação em ambiente de desenvolvimento sem leitor físico
   void simulateScan(String uid) {
     _dispatchToTopSubscriber(uid.trim().toUpperCase());
+  }
+}
+
+class _NfcLifecycleObserver with WidgetsBindingObserver {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    if (state == AppLifecycleState.resumed && NfcUsbListener._subscribers.isNotEmpty) {
+      NfcUsbListener._scheduleNativeAndroidNfcSync(forceRestart: true);
+    } else if (state == AppLifecycleState.paused) {
+      NfcUsbListener._nativeAndroidNfcActive = false;
+    }
   }
 }
