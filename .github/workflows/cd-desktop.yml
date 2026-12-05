@@ -36,16 +36,45 @@ jobs:
       - name: Build Linux Release
         run: flutter build linux --release
 
-      - name: Package Linux Bundle
+      - name: Package Linux Bundle (tar.gz + AppImage)
         run: |
           mkdir -p dist
           tar -czf dist/talento-digital-linux-x64-${{ inputs.version }}.tar.gz -C build/linux/x64/release/bundle .
+
+          # Monta estrutura AppDir para AppImage portátil
+          rm -rf AppDir
+          mkdir -p AppDir/usr/bin
+          cp -r build/linux/x64/release/bundle/* AppDir/usr/bin/
+          cp linux/runner/app_icon.png AppDir/talento_digital.png
+
+          cat << 'EOF' > AppDir/talento-digital.desktop
+          [Desktop Entry]
+          Name=Talento Digital
+          Comment=Sistema de Gamificação e Talentos (IASD Recanto)
+          Exec=talento_digital
+          Icon=talento_digital
+          Type=Application
+          Categories=Education;Utility;
+          EOF
+
+          cat << 'EOF' > AppDir/AppRun
+          #!/bin/sh
+          HERE="$(dirname "$(readlink -f "$0")")"
+          export LD_LIBRARY_PATH="$HERE/usr/bin/lib:$LD_LIBRARY_PATH"
+          exec "$HERE/usr/bin/talento_digital" "$@"
+          EOF
+          chmod +x AppDir/AppRun
+
+          curl -fsSL -o appimagetool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+          chmod +x appimagetool
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./appimagetool AppDir dist/talento-digital-linux-x64-${{ inputs.version }}.AppImage
+          ls -lh dist/
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4
         with:
           name: linux-bundle
-          path: dist/*.tar.gz
+          path: dist/*
 
   build-windows:
     name: Build Windows Executable
