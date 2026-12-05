@@ -59,7 +59,11 @@ jobs:
             echo "Erro: secret GOOGLE_SERVICES_JSON_BASE64 não configurado no repositório."
             exit 1
           fi
-          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 -d > android/app/google-services.json
+          if printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | grep -q '^[[:space:]]*{'; then
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" > android/app/google-services.json
+          else
+            printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '[:space:]' | base64 -d > android/app/google-services.json
+          fi
 
       - name: Build Android Split APKs
         run: flutter build apk --split-per-abi --release --dart-define=FIREBASE_ANDROID_API_KEY=${{ secrets.FIREBASE_ANDROID_API_KEY }} --dart-define=FIREBASE_WEB_API_KEY=${{ secrets.FIREBASE_WEB_API_KEY }}
