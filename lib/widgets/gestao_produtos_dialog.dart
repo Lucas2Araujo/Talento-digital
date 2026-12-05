@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import '../database/models.dart';
 import '../database/talentos_repository.dart';
+import '../services/app_feedback.dart';
 import '../services/image_helper_service.dart';
-import '../theme/adventure_theme.dart';
+import '../services/pin_security_service.dart';
 import 'pin_auth_dialog.dart';
 
 class GestaoProdutosDialog extends StatefulWidget {
@@ -20,13 +21,17 @@ class GestaoProdutosDialog extends StatefulWidget {
     required TalentosRepository repository,
     required VoidCallback onProdutosChanged,
   }) async {
-    final autorizado = await PinAuthDialog.solicitarPin(
-      context,
-      titulo: 'Gestão de Produtos',
-      subtitulo: 'Digite o PIN para cadastrar e gerenciar produtos',
-    );
-    if (!autorizado || !context.mounted) return;
+    if (!PinSecurityService.isModoProfessorAtivo.value) {
+      final autorizado = await PinAuthDialog.solicitarPin(
+        context,
+        titulo: 'Gestão de Produtos',
+        subtitulo: 'Digite o PIN para cadastrar e gerenciar produtos',
+      );
+      if (!autorizado || !context.mounted) return;
+      PinSecurityService.isModoProfessorAtivo.value = true;
+    }
 
+    if (!context.mounted) return;
     return showDialog(
       context: context,
       builder: (_) => GestaoProdutosDialog(
@@ -51,6 +56,15 @@ class _GestaoProdutosDialogState extends State<GestaoProdutosDialog> {
   bool _loading = true;
   bool _salvando = false;
 
+  static const _icones = [
+    ('lanche', 'Lanche'),
+    ('biblia', 'Bíblia'),
+    ('brinquedo', 'Brinquedo'),
+    ('material', 'Material'),
+    ('adesivo', 'Adesivo'),
+    ('doce', 'Doce'),
+  ];
+
   @override
   void initState() {
     super.initState();
@@ -67,12 +81,18 @@ class _GestaoProdutosDialogState extends State<GestaoProdutosDialog> {
 
   Future<void> _carregarProdutos() async {
     setState(() => _loading = true);
-    final lista = await widget.repository.listarProdutos(apenasDisponiveis: false);
-    if (mounted) {
-      setState(() {
-        _produtos = lista;
-        _loading = false;
-      });
+    try {
+      final lista =
+          await widget.repository.listarProdutos(apenasDisponiveis: false);
+      if (mounted) {
+        setState(() {
+          _produtos = lista;
+          _loading = false;
+        });
+      }
+    } catch (e) {
+      debugPrint('Erro ao carregar produtos: $e');
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -104,378 +124,270 @@ class _GestaoProdutosDialogState extends State<GestaoProdutosDialog> {
       await _carregarProdutos();
 
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Produto cadastrado na Feirinha com sucesso!'),
-            backgroundColor: AdventureTheme.forestGreen,
-            duration: Duration(seconds: 2),
-          ),
+        AppFeedback.show(
+          context,
+          'Produto cadastrado no Cantinho da Alegria!',
+          backgroundColor: Colors.green,
+          groupKey: 'produto_salvo',
         );
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Erro ao salvar: $e'), backgroundColor: AdventureTheme.errorCoral),
+        AppFeedback.show(
+          context,
+          'Erro ao salvar: $e',
+          backgroundColor: Theme.of(context).colorScheme.error,
         );
       }
     } finally {
-      if (mounted) {
-        setState(() => _salvando = false);
-      }
+      if (mounted) setState(() => _salvando = false);
     }
   }
 
+  Future<void> _alterarEstoque(ProdutoModel produto, int delta) async {
+    final novoEstoque = (produto.estoque + delta).clamp(0, 9999);
+    await widget.repository.atualizarProduto(
+      produto.copyWith(
+        estoque: novoEstoque,
+        esgotado: novoEstoque <= 0,
+        updatedAt: DateTime.now().toIso8601String(),
+      ),
+    );
+    widget.onProdutosChanged();
+    await _carregarProdutos();
+  }
+
   Future<void> _alternarEsgotado(ProdutoModel produto) async {
+    await widget.repository.atualizarProduto(
+      produto.copyWith(
+        esgotado: !produto.esgotado,
+        updatedAt: DateTime.now().toIso8601String(),
+      ),
+    );
+    widget.onProdutosChanged();
+    await _carregarProdutos();
+  }
+
+  Future<void> _excluirProduto(ProdutoModel produto) async {
     if (produto.id == null) return;
-    final novoStatus = !produto.esgotado;
-    await widget.repository.alternarStatusEsgotado(produto.id!, novoStatus);
+    await widget.repository.deletarProduto(produto.id!);
     widget.onProdutosChanged();
     await _carregarProdutos();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AdventureTheme.darkSurface : AdventureTheme.surface;
-    final cardBg = isDark ? AdventureTheme.darkSurfaceVariant : Colors.white;
-    final textColor = isDark ? AdventureTheme.darkTextLight : AdventureTheme.textDark;
-    final textMuted = isDark ? AdventureTheme.darkTextMuted : AdventureTheme.textMuted;
-    final borderColor = isDark ? AdventureTheme.darkOutline : AdventureTheme.woodBrown;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
 
     return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
-      backgroundColor: bgColor,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: BorderSide(color: borderColor, width: 2.5),
-      ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 620, maxHeight: 720),
+        constraints: const BoxConstraints(maxWidth: 640, maxHeight: 720),
         child: Padding(
-          padding: const EdgeInsets.all(20.0),
+          padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Cabeçalho
               Row(
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: AdventureTheme.goldCoin,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AdventureTheme.goldDark, width: 2),
-                    ),
-                    child: const Icon(Icons.storefront_rounded, color: AdventureTheme.woodDark, size: 24),
-                  ),
-                  const SizedBox(width: 12),
+                  Icon(Icons.inventory_2_outlined, color: cs.primary),
+                  const SizedBox(width: 10),
                   Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Gestão de Produtos',
-                          style: AdventureTheme.titleFredoka.copyWith(
-                            fontSize: 18,
-                            color: textColor,
-                          ),
-                        ),
-                        Text(
-                          'Vitrine & Estoque da Feirinha',
-                          style: AdventureTheme.bodyNunito.copyWith(
-                            fontSize: 12,
-                            color: textMuted,
-                          ),
-                        ),
-                      ],
+                    child: Text(
+                      'Produtos do Cantinho da Alegria',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w800,
+                        color: cs.onSurface,
+                      ),
                     ),
                   ),
                   IconButton(
-                    icon: Icon(Icons.close, color: textColor),
+                    icon: Icon(Icons.close, color: cs.onSurfaceVariant),
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              const Divider(),
               const SizedBox(height: 12),
-              Divider(color: borderColor.withValues(alpha: 0.3)),
-              const SizedBox(height: 8),
 
-              // Formulário de Cadastro Rápido
-              Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: cardBg,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: borderColor.withValues(alpha: 0.4)),
-                ),
-                child: Form(
-                  key: _formKey,
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Text(
-                            'Cadastrar Novo Item',
-                            style: AdventureTheme.titleFredoka.copyWith(
-                              fontSize: 14,
-                              color: AdventureTheme.goldDark,
+              // Formulário de cadastro
+              Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TextFormField(
+                      controller: _nomeController,
+                      decoration: const InputDecoration(
+                        labelText: 'Nome do produto *',
+                        prefixIcon: Icon(Icons.shopping_bag_outlined),
+                      ),
+                      validator: (v) => (v == null || v.trim().isEmpty)
+                          ? 'Informe o nome'
+                          : null,
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            controller: _valorController,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Valor (Talentos) *',
+                              prefixIcon: Icon(Icons.stars_rounded),
                             ),
-                          ),
-                          const Spacer(),
-                          // Seletor de Ícone
-                          DropdownButton<String>(
-                            value: _iconeIdSelecionado,
-                            underline: const SizedBox(),
-                            isDense: true,
-                            dropdownColor: cardBg,
-                            items: ImageHelperService.iconesProduto.entries.map((e) {
-                              return DropdownMenuItem<String>(
-                                value: e.key,
-                                child: Text('${e.value.emoji} ${e.value.nome}', style: TextStyle(color: textColor, fontSize: 13)),
-                              );
-                            }).toList(),
-                            onChanged: (val) {
-                              if (val != null) setState(() => _iconeIdSelecionado = val);
+                            validator: (v) {
+                              final n = int.tryParse(v?.trim() ?? '');
+                              if (n == null || n <= 0) return 'Valor inválido';
+                              return null;
                             },
                           ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      LayoutBuilder(
-                        builder: (context, constraints) {
-                          final isCompact = constraints.maxWidth < 500;
-                          if (isCompact) {
-                            return Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                TextFormField(
-                                  controller: _nomeController,
-                                  style: TextStyle(color: textColor),
-                                  decoration: InputDecoration(
-                                    labelText: 'Nome do Item *',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                  ),
-                                  validator: (v) =>
-                                      (v == null || v.trim().isEmpty) ? 'Informe o nome' : null,
-                                ),
-                                const SizedBox(height: 10),
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: TextFormField(
-                                        controller: _valorController,
-                                        keyboardType: TextInputType.number,
-                                        style: TextStyle(color: textColor),
-                                        decoration: InputDecoration(
-                                          labelText: 'Preço (T) *',
-                                          isDense: true,
-                                          prefixText: '🪙 ',
-                                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                        ),
-                                        validator: (v) {
-                                          final val = int.tryParse(v ?? '');
-                                          if (val == null || val <= 0) return 'Valor > 0';
-                                          return null;
-                                        },
-                                      ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: TextFormField(
-                                        controller: _estoqueController,
-                                        keyboardType: TextInputType.number,
-                                        style: TextStyle(color: textColor),
-                                        decoration: InputDecoration(
-                                          labelText: 'Estoque Inicial',
-                                          isDense: true,
-                                          border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                AdventureButton(
-                                  onPressed: _salvando ? null : _salvarNovoProduto,
-                                  backgroundColor: AdventureTheme.forestGreen,
-                                  borderColor: AdventureTheme.forestGreenDark,
-                                  shadowColor: isDark ? Colors.black54 : AdventureTheme.woodDark,
-                                  padding: const EdgeInsets.symmetric(vertical: 12),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      _salvando
-                                          ? const SizedBox(
-                                              width: 16,
-                                              height: 16,
-                                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                            )
-                                          : const Icon(Icons.add, color: Colors.white, size: 18),
-                                      const SizedBox(width: 6),
-                                      const Text(
-                                        'Cadastrar Item na Feirinha',
-                                        style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            );
-                          }
-
-                          return Row(
-                            children: [
-                              Expanded(
-                                flex: 3,
-                                child: TextFormField(
-                                  controller: _nomeController,
-                                  style: TextStyle(color: textColor),
-                                  decoration: InputDecoration(
-                                    labelText: 'Nome do Item *',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                  ),
-                                  validator: (v) =>
-                                      (v == null || v.trim().isEmpty) ? 'Informe o nome' : null,
-                                ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: TextFormField(
+                            controller: _estoqueController,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Estoque *',
+                              prefixIcon: Icon(Icons.numbers),
+                            ),
+                            validator: (v) {
+                              final n = int.tryParse(v?.trim() ?? '');
+                              if (n == null || n < 0) return 'Inválido';
+                              return null;
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: _icones.map((item) {
+                        final selected = _iconeIdSelecionado == item.$1;
+                        return ChoiceChip(
+                          label: Text(item.$2),
+                          selected: selected,
+                          onSelected: (_) =>
+                              setState(() => _iconeIdSelecionado = item.$1),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: _salvando ? null : _salvarNovoProduto,
+                      icon: _salvando
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
                               ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                flex: 2,
-                                child: TextFormField(
-                                  controller: _valorController,
-                                  keyboardType: TextInputType.number,
-                                  style: TextStyle(color: textColor),
-                                  decoration: InputDecoration(
-                                    labelText: 'Preço (T) *',
-                                    isDense: true,
-                                    prefixText: '🪙 ',
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                  ),
-                                  validator: (v) {
-                                    final val = int.tryParse(v ?? '');
-                                    if (val == null || val <= 0) return 'Valor > 0';
-                                    return null;
-                                  },
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                flex: 2,
-                                child: TextFormField(
-                                  controller: _estoqueController,
-                                  keyboardType: TextInputType.number,
-                                  style: TextStyle(color: textColor),
-                                  decoration: InputDecoration(
-                                    labelText: 'Estoque',
-                                    isDense: true,
-                                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              AdventureButton(
-                                onPressed: _salvando ? null : _salvarNovoProduto,
-                                backgroundColor: AdventureTheme.forestGreen,
-                                borderColor: AdventureTheme.forestGreenDark,
-                                shadowColor: isDark ? Colors.black54 : AdventureTheme.woodDark,
-                                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                borderRadius: 12,
-                                child: _salvando
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                                      )
-                                    : const Icon(Icons.add, color: Colors.white, size: 20),
-                              ),
-                            ],
-                          );
-                        },
-                      ),
-                    ],
-                  ),
+                            )
+                          : const Icon(Icons.add),
+                      label: const Text('Adicionar Produto'),
+                    ),
+                  ],
                 ),
               ),
-
-              const SizedBox(height: 16),
-              Divider(color: borderColor.withValues(alpha: 0.3)),
+              const SizedBox(height: 14),
+              const Divider(),
               const SizedBox(height: 8),
 
-              // Título da Lista
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Produtos no Catálogo',
-                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: textColor),
-                  ),
-                  Text(
-                    '${_produtos.length} itens cadastrados',
-                    style: TextStyle(color: textMuted, fontSize: 12),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-
-              // Lista de Produtos
+              // Lista de produtos cadastrados
               Expanded(
                 child: _loading
                     ? const Center(child: CircularProgressIndicator())
                     : _produtos.isEmpty
                         ? Center(
                             child: Text(
-                              'Nenhum produto cadastrado na feirinha.',
-                              style: TextStyle(color: textMuted),
+                              'Nenhum produto cadastrado ainda.',
+                              style: TextStyle(color: cs.onSurfaceVariant),
                             ),
                           )
                         : ListView.separated(
                             itemCount: _produtos.length,
-                            separatorBuilder: (_, _) => Divider(color: borderColor.withValues(alpha: 0.2), height: 1),
-                            itemBuilder: (context, index) {
-                              final p = _produtos[index];
+                            separatorBuilder: (_, _) => const SizedBox(height: 8),
+                            itemBuilder: (_, i) {
+                              final p = _produtos[i];
                               return Container(
-                                margin: const EdgeInsets.symmetric(vertical: 4),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 8),
                                 decoration: BoxDecoration(
-                                  color: cardBg,
-                                  borderRadius: BorderRadius.circular(14),
-                                  border: Border.all(color: borderColor.withValues(alpha: 0.25)),
+                                  color: cs.surfaceContainerHighest
+                                      .withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: theme.dividerColor),
                                 ),
-                                child: ListTile(
-                                  dense: true,
-                                  leading: CircleAvatar(
-                                    backgroundColor: p.esgotado
-                                        ? Colors.grey.shade400
-                                        : AdventureTheme.goldCoin.withValues(alpha: 0.2),
-                                    foregroundColor: AdventureTheme.goldDark,
-                                    child: Text(
-                                      ImageHelperService.iconesProduto[p.iconeId]?.emoji ?? '🎁',
-                                      style: const TextStyle(fontSize: 18),
+                                child: Row(
+                                  children: [
+                                    ImageHelperService.buildProdutoIconWidget(
+                                      fotoBase64: p.fotoBase64,
+                                      iconeId: p.iconeId,
+                                      nome: p.nome,
+                                      size: 40,
                                     ),
-                                  ),
-                                  title: Text(
-                                    p.nome,
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      decoration: p.esgotado ? TextDecoration.lineThrough : null,
-                                      color: p.esgotado ? textMuted : textColor,
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            p.nome,
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              color: cs.onSurface,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${p.valorTalentos} T • Estoque: ${p.estoque}${p.esgotado ? ' (Esgotado)' : ''}',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: cs.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                  subtitle: Text(
-                                    'Preço: ${p.valorTalentos}🪙 | Estoque: ${p.estoque} | ${p.esgotado ? "Esgotado" : "Disponível"}',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      color: p.esgotado ? AdventureTheme.errorCoral : textMuted,
+                                    IconButton(
+                                      tooltip: 'Diminuir estoque',
+                                      icon: const Icon(Icons.remove_circle_outline,
+                                          size: 20),
+                                      onPressed: p.estoque > 0
+                                          ? () => _alterarEstoque(p, -1)
+                                          : null,
                                     ),
-                                  ),
-                                  trailing: Switch(
-                                    value: !p.esgotado,
-                                    activeTrackColor: AdventureTheme.forestGreen,
-                                    inactiveTrackColor: AdventureTheme.errorCoral.withValues(alpha: 0.3),
-                                    onChanged: (_) => _alternarEsgotado(p),
-                                  ),
+                                    IconButton(
+                                      tooltip: 'Aumentar estoque',
+                                      icon: const Icon(Icons.add_circle_outline,
+                                          size: 20),
+                                      onPressed: () => _alterarEstoque(p, 1),
+                                    ),
+                                    IconButton(
+                                      tooltip: p.esgotado
+                                          ? 'Marcar disponível'
+                                          : 'Marcar esgotado',
+                                      icon: Icon(
+                                        p.esgotado
+                                            ? Icons.visibility_off_outlined
+                                            : Icons.visibility_outlined,
+                                        size: 20,
+                                      ),
+                                      onPressed: () => _alternarEsgotado(p),
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Excluir produto',
+                                      icon: Icon(Icons.delete_outline,
+                                          size: 20, color: cs.error),
+                                      onPressed: () => _excluirProduto(p),
+                                    ),
+                                  ],
                                 ),
                               );
                             },

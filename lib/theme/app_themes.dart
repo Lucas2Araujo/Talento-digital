@@ -1,45 +1,99 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-enum AppThemeId {
-  explorador('Explorador', Icons.explore_rounded),
-  oceano('Oceano', Icons.water_drop_rounded),
-  berry('Berry', Icons.favorite_rounded),
-  escuro('Escuro', Icons.dark_mode_rounded);
+/// Paleta de cores de destaque neutras e profissionais para a Área de Gestão.
+/// Possui variantes otimizadas para contraste WCAG AA tanto no modo claro quanto no escuro.
+enum AppAccentColor {
+  teal('Verde-Água', Color(0xFF0F766E), Color(0xFF2DD4BF)),
+  azul('Azul', Color(0xFF1D4ED8), Color(0xFF60A5FA)),
+  esmeralda('Esmeralda', Color(0xFF047857), Color(0xFF34D399)),
+  indigo('Índigo', Color(0xFF4338CA), Color(0xFF818CF8)),
+  ardosia('Ardósia', Color(0xFF334155), Color(0xFF94A3B8));
 
   final String label;
-  final IconData icon;
-  const AppThemeId(this.label, this.icon);
+  final Color color;
+  final Color darkColor;
+  const AppAccentColor(this.label, this.color, this.darkColor);
+
+  Color resolve(bool isDark) => isDark ? darkColor : color;
 }
 
-class ThemeController extends ValueNotifier<AppThemeId> {
-  static const String _prefsKey = 'app_theme_id';
+class AppThemeConfig {
+  final bool isDark;
+  final AppAccentColor accent;
+
+  const AppThemeConfig({
+    required this.isDark,
+    required this.accent,
+  });
+
+  AppThemeConfig copyWith({bool? isDark, AppAccentColor? accent}) {
+    return AppThemeConfig(
+      isDark: isDark ?? this.isDark,
+      accent: accent ?? this.accent,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AppThemeConfig &&
+          other.isDark == isDark &&
+          other.accent == accent;
+
+  @override
+  int get hashCode => Object.hash(isDark, accent);
+}
+
+class ThemeController extends ValueNotifier<AppThemeConfig> {
+  static const String _prefsDarkKey = 'app_theme_is_dark';
+  static const String _prefsAccentKey = 'app_theme_accent';
 
   ThemeController._(super.initial);
 
-  static final ThemeController instance = ThemeController._(AppThemeId.explorador);
+  static final ThemeController instance = ThemeController._(
+    const AppThemeConfig(isDark: false, accent: AppAccentColor.teal),
+  );
+
+  bool get isDark => value.isDark;
+  AppAccentColor get accent => value.accent;
 
   Future<void> load() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getString(_prefsKey);
-      if (saved != null) {
-        final match = AppThemeId.values.where((t) => t.name == saved).firstOrNull;
-        if (match != null) {
-          value = match;
-        }
-      }
+      final savedDark = prefs.getBool(_prefsDarkKey);
+      final savedAccent = prefs.getString(_prefsAccentKey);
+
+      final accentMatch = savedAccent != null
+          ? AppAccentColor.values.where((a) => a.name == savedAccent).firstOrNull
+          : null;
+
+      value = AppThemeConfig(
+        isDark: savedDark ?? false,
+        accent: accentMatch ?? AppAccentColor.teal,
+      );
     } catch (_) {
-      // Fallback silencioso para o tema padrão
+      // Fallback silencioso para o tema claro padrão
     }
   }
 
-  Future<void> setTheme(AppThemeId themeId) async {
-    if (value == themeId) return;
-    value = themeId;
+  Future<void> setDarkMode(bool dark) async {
+    if (value.isDark == dark) return;
+    value = value.copyWith(isDark: dark);
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefsKey, themeId.name);
+      await prefs.setBool(_prefsDarkKey, dark);
+    } catch (_) {}
+  }
+
+  Future<void> toggleDarkMode() => setDarkMode(!value.isDark);
+
+  Future<void> setAccent(AppAccentColor accent) async {
+    if (value.accent == accent) return;
+    value = value.copyWith(accent: accent);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefsAccentKey, accent.name);
     } catch (_) {}
   }
 }
@@ -59,62 +113,34 @@ class AppThemes {
     return crachaColors[key];
   }
 
-  static ThemeData getTheme(AppThemeId id) {
-    switch (id) {
-      case AppThemeId.explorador:
-        return _buildCleanTheme(
-          brightness: Brightness.light,
-          primary: const Color(0xFF2A9D8F),
-          secondary: const Color(0xFF264653),
-          surface: Colors.white,
-          scaffoldBg: const Color(0xFFF8F9FA),
-          borderColor: const Color(0xFFE2E8F0),
-        );
-      case AppThemeId.oceano:
-        return _buildCleanTheme(
-          brightness: Brightness.light,
-          primary: const Color(0xFF2563EB),
-          secondary: const Color(0xFF0EA5E9),
-          surface: Colors.white,
-          scaffoldBg: const Color(0xFFF4F7FB),
-          borderColor: const Color(0xFFDBEAFE),
-        );
-      case AppThemeId.berry:
-        return _buildCleanTheme(
-          brightness: Brightness.light,
-          primary: const Color(0xFFDB2777),
-          secondary: const Color(0xFF7C3AED),
-          surface: Colors.white,
-          scaffoldBg: const Color(0xFFFDF8F9),
-          borderColor: const Color(0xFFFCE7F3),
-        );
-      case AppThemeId.escuro:
-        return _buildCleanTheme(
-          brightness: Brightness.dark,
-          primary: const Color(0xFF10B981),
-          secondary: const Color(0xFFF59E0B),
-          surface: const Color(0xFF1E2228),
-          scaffoldBg: const Color(0xFF121417),
-          borderColor: const Color(0xFF2D333B),
-        );
-    }
-  }
+  static ThemeData buildTheme(AppThemeConfig config) {
+    final isDark = config.isDark;
+    final primary = config.accent.resolve(isDark);
+    final onPrimary = isDark ? const Color(0xFF0F172A) : Colors.white;
+    final brightness = isDark ? Brightness.dark : Brightness.light;
 
-  static ThemeData _buildCleanTheme({
-    required Brightness brightness,
-    required Color primary,
-    required Color secondary,
-    required Color surface,
-    required Color scaffoldBg,
-    required Color borderColor,
-  }) {
-    final isDark = brightness == Brightness.dark;
-    final colorScheme = ColorScheme.fromSeed(
+    final scaffoldBg = isDark ? const Color(0xFF0F1216) : const Color(0xFFF6F8FA);
+    final surface = isDark ? const Color(0xFF181C22) : Colors.white;
+    final surfaceContainer = isDark ? const Color(0xFF222832) : const Color(0xFFF1F5F9);
+    final borderColor = isDark ? const Color(0xFF333C4A) : const Color(0xFFD5DCE4);
+    final onSurface = isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A);
+    final onSurfaceVariant = isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
+
+    final baseScheme = ColorScheme.fromSeed(
       seedColor: primary,
       brightness: brightness,
       primary: primary,
-      secondary: secondary,
+    );
+
+    final colorScheme = baseScheme.copyWith(
+      primary: primary,
+      onPrimary: onPrimary,
       surface: surface,
+      onSurface: onSurface,
+      onSurfaceVariant: onSurfaceVariant,
+      surfaceContainerHighest: surfaceContainer,
+      outline: borderColor,
+      outlineVariant: borderColor,
     );
 
     return ThemeData(
@@ -122,11 +148,13 @@ class AppThemes {
       brightness: brightness,
       colorScheme: colorScheme,
       scaffoldBackgroundColor: scaffoldBg,
+      dividerColor: borderColor,
+      dividerTheme: DividerThemeData(color: borderColor, thickness: 1, space: 1),
       appBarTheme: AppBarTheme(
         elevation: 0,
         scrolledUnderElevation: 0,
         backgroundColor: surface,
-        foregroundColor: isDark ? Colors.white : const Color(0xFF1E293B),
+        foregroundColor: onSurface,
         surfaceTintColor: Colors.transparent,
         shape: Border(bottom: BorderSide(color: borderColor, width: 1)),
       ),
@@ -143,9 +171,26 @@ class AppThemes {
         elevation: 0,
         backgroundColor: surface,
         surfaceTintColor: Colors.transparent,
+        titleTextStyle: TextStyle(
+          color: onSurface,
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+        ),
+        contentTextStyle: TextStyle(
+          color: onSurface,
+          fontSize: 14,
+        ),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
           side: BorderSide(color: borderColor, width: 1),
+        ),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: primary,
+          foregroundColor: onPrimary,
+          elevation: 0,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
       ),
       elevatedButtonTheme: ElevatedButtonThemeData(
@@ -157,13 +202,28 @@ class AppThemes {
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
+          foregroundColor: onSurface,
           side: BorderSide(color: borderColor, width: 1),
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
         ),
       ),
+      chipTheme: ChipThemeData(
+        backgroundColor: surfaceContainer,
+        selectedColor: primary.withValues(alpha: isDark ? 0.28 : 0.14),
+        side: BorderSide(color: borderColor, width: 1),
+        labelStyle: TextStyle(color: onSurface, fontWeight: FontWeight.w600),
+        secondaryLabelStyle: TextStyle(
+          color: isDark ? Colors.white : primary,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: isDark ? const Color(0xFF16191D) : const Color(0xFFF1F5F9),
+        fillColor: surfaceContainer,
+        hintStyle: TextStyle(color: onSurfaceVariant),
+        labelStyle: TextStyle(color: onSurfaceVariant),
+        prefixIconColor: onSurfaceVariant,
+        suffixIconColor: onSurfaceVariant,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
           borderSide: BorderSide(color: borderColor, width: 1),

@@ -1,14 +1,20 @@
 import 'package:flutter/material.dart';
 import 'database/app_database.dart';
 import 'database/talentos_repository.dart';
-import 'screens/alunos_screen.dart';
+import 'screens/totem_screen.dart';
+import 'services/sound_service.dart';
 import 'theme/app_themes.dart';
+import 'theme/totem_skins/totem_animation.dart';
+import 'theme/totem_skins/totem_skin.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   AppDatabase.setupPlatformDriver();
   await ThemeController.instance.load();
+  await TotemSkinController.instance.load();
+  await TotemAnimationController.instance.load();
+  await SoundService.instance.load();
 
   final appDatabase = AppDatabase();
   try {
@@ -29,14 +35,14 @@ class TalentoApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<AppThemeId>(
+    return ValueListenableBuilder<AppThemeConfig>(
       valueListenable: ThemeController.instance,
-      builder: (context, themeId, _) {
+      builder: (context, themeConfig, _) {
         return MaterialApp(
-          title: 'Talento Digital - Exploradores',
+          title: 'Talento Digital',
           debugShowCheckedModeBanner: false,
-          theme: AppThemes.getTheme(themeId),
-          home: AlunosScreen(repository: repository),
+          theme: AppThemes.buildTheme(themeConfig),
+          home: TotemScreen(repository: repository),
         );
       },
     );

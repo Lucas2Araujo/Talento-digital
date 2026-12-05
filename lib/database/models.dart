@@ -28,11 +28,90 @@ class BuscaTagResultNaoCadastrado extends BuscaTagResult {
   const BuscaTagResultNaoCadastrado(this.tagLida);
 }
 
+/// Configuração leve e serializável de customização do avatar do aluno
+/// (formato circular/quadrado, cores de fundo/detalhe, adereço e modo de exibição).
+class AvatarConfig {
+  final String formato; // 'circular' | 'quadrado'
+  final String? corFundo; // chave da paleta ou null (padrão do animal)
+  final String? corDetalhe; // chave da paleta para borda/detalhe
+  final String adereco; // 'nenhum' | 'oculos' | 'chapeu' | 'coroa' | 'estrela' | 'laco'
+  final String modoExibicao; // 'ambos' | 'avatar' | 'foto' | 'aleatorio'
+
+  const AvatarConfig({
+    this.formato = 'circular',
+    this.corFundo,
+    this.corDetalhe,
+    this.adereco = 'nenhum',
+    this.modoExibicao = 'ambos',
+  });
+
+  bool get isDefault =>
+      formato == 'circular' &&
+      corFundo == null &&
+      corDetalhe == null &&
+      adereco == 'nenhum' &&
+      modoExibicao == 'ambos';
+
+  Map<String, dynamic> toMap() => {
+        'formato': formato,
+        if (corFundo != null) 'cor_fundo': corFundo,
+        if (corDetalhe != null) 'cor_detalhe': corDetalhe,
+        'adereco': adereco,
+        'modo_exibicao': modoExibicao,
+      };
+
+  String toJsonString() => jsonEncode(toMap());
+
+  factory AvatarConfig.fromDynamic(dynamic raw) {
+    if (raw == null) return const AvatarConfig();
+    Map<String, dynamic>? map;
+    if (raw is Map<String, dynamic>) {
+      map = raw;
+    } else if (raw is Map) {
+      map = raw.map((k, v) => MapEntry(k.toString(), v));
+    } else if (raw is String && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          map = decoded.map((k, v) => MapEntry(k.toString(), v));
+        }
+      } catch (_) {}
+    }
+    if (map == null) return const AvatarConfig();
+    return AvatarConfig(
+      formato: (map['formato'] as String?) ?? 'circular',
+      corFundo: map['cor_fundo'] as String?,
+      corDetalhe: map['cor_detalhe'] as String?,
+      adereco: (map['adereco'] as String?) ?? 'nenhum',
+      modoExibicao: (map['modo_exibicao'] as String?) ?? 'ambos',
+    );
+  }
+
+  AvatarConfig copyWith({
+    String? formato,
+    String? corFundo,
+    bool limparCorFundo = false,
+    String? corDetalhe,
+    bool limparCorDetalhe = false,
+    String? adereco,
+    String? modoExibicao,
+  }) {
+    return AvatarConfig(
+      formato: formato ?? this.formato,
+      corFundo: limparCorFundo ? null : (corFundo ?? this.corFundo),
+      corDetalhe: limparCorDetalhe ? null : (corDetalhe ?? this.corDetalhe),
+      adereco: adereco ?? this.adereco,
+      modoExibicao: modoExibicao ?? this.modoExibicao,
+    );
+  }
+}
+
 class AlunoModel {
   final String uid;
   final String? tagAtualUid;
   final List<String> tagsAntigas;
   final String? avatarId;
+  final AvatarConfig avatarConfig;
   final String? corCracha;
   final String? fotoBase64;
   final String nome;
@@ -47,6 +126,7 @@ class AlunoModel {
     String? tagAtualUid,
     List<String>? tagsAntigas,
     this.avatarId,
+    this.avatarConfig = const AvatarConfig(),
     this.corCracha,
     this.fotoBase64,
     required this.nome,
@@ -63,6 +143,7 @@ class AlunoModel {
         'tag_atual_uid': tagAtualUid ?? uid,
         'tags_antigas': jsonEncode(tagsAntigas),
         if (avatarId != null) 'avatar_id': avatarId,
+        if (!avatarConfig.isDefault) 'avatar_config': avatarConfig.toJsonString(),
         if (corCracha != null) 'cor_cracha': corCracha,
         if (fotoBase64 != null) 'foto_base64': fotoBase64,
         'nome': nome,
@@ -93,6 +174,7 @@ class AlunoModel {
       tagAtualUid: (map['tag_atual_uid'] as String?) ?? uidVal,
       tagsAntigas: tagsAntigasParsed,
       avatarId: map['avatar_id'] as String?,
+      avatarConfig: AvatarConfig.fromDynamic(map['avatar_config']),
       corCracha: map['cor_cracha'] as String?,
       fotoBase64: map['foto_base64'] as String?,
       nome: (map['nome'] as String?) ?? 'Aluno',
@@ -115,6 +197,7 @@ class AlunoModel {
     String? tagAtualUid,
     List<String>? tagsAntigas,
     String? avatarId,
+    AvatarConfig? avatarConfig,
     String? corCracha,
     String? fotoBase64,
     String? nome,
@@ -129,6 +212,7 @@ class AlunoModel {
       tagAtualUid: tagAtualUid ?? this.tagAtualUid,
       tagsAntigas: tagsAntigas ?? this.tagsAntigas,
       avatarId: avatarId ?? this.avatarId,
+      avatarConfig: avatarConfig ?? this.avatarConfig,
       corCracha: corCracha ?? this.corCracha,
       fotoBase64: fotoBase64 ?? this.fotoBase64,
       nome: nome ?? this.nome,

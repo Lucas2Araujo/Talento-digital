@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../database/models.dart';
 import '../database/talentos_repository.dart';
+import '../services/image_helper_service.dart';
 import '../services/nfc_usb_listener.dart';
 
 class NovaTagDialog extends StatefulWidget {
@@ -43,6 +44,7 @@ class _NovaTagDialogState extends State<NovaTagDialog> {
   bool _abaVincular = false;
   final _nomeController = TextEditingController();
   final _turmaController = TextEditingController();
+  final String _avatarId = ImageHelperService.sortearAvatar();
 
   List<AlunoModel>? _alunosSemTag;
   AlunoModel? _alunoSelecionadoParaVincular;
@@ -96,6 +98,8 @@ class _NovaTagDialogState extends State<NovaTagDialog> {
     try {
       final novo = AlunoModel(
         uid: _uid,
+        tagAtualUid: _uid,
+        avatarId: _avatarId,
         nome: nome,
         turma: _turmaController.text.trim().isEmpty ? null : _turmaController.text.trim(),
         saldoTalentos: 0,

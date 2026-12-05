@@ -267,6 +267,139 @@ class TalentosRepository {
     );
   }
 
+  /// Atualiza dados cadastrais do aluno (nome, turma e cor do crachá).
+  Future<AlunoModel?> atualizarDadosAluno({
+    required String uid,
+    required String nome,
+    String? turma,
+    String? corCracha,
+    bool limparCorCracha = false,
+  }) async {
+    final now = _nowIso();
+    final atual = await buscarAlunoPorUid(uid);
+    if (atual == null) return null;
+
+    final novaTurma = (turma != null && turma.trim().isNotEmpty)
+        ? turma.trim()
+        : null;
+    final novaCor = limparCorCracha ? null : (corCracha ?? atual.corCracha);
+
+    final atualizado = AlunoModel(
+      uid: atual.uid,
+      tagAtualUid: atual.tagAtualUid,
+      tagsAntigas: atual.tagsAntigas,
+      avatarId: atual.avatarId,
+      avatarConfig: atual.avatarConfig,
+      corCracha: novaCor,
+      fotoBase64: atual.fotoBase64,
+      nome: nome.trim(),
+      turma: novaTurma,
+      saldoTalentos: atual.saldoTalentos,
+      ativo: atual.ativo,
+      updatedAt: now,
+      synced: false,
+    );
+
+    if (_isSandboxMode) {
+      _sandboxAlunos[atual.uid] = atualizado;
+      return atualizado;
+    }
+
+    final db = await _db;
+    await db.update(
+      'alunos',
+      {
+        'nome': atualizado.nome,
+        'turma': atualizado.turma,
+        'cor_cracha': atualizado.corCracha,
+        'updated_at': now,
+        'synced': 0,
+      },
+      where: 'uid = ?',
+      whereArgs: [atual.uid],
+    );
+    return atualizado;
+  }
+
+  /// Arquiva (`ativo = false`) ou reativa (`ativo = true`) um aluno,
+  /// preservando integralmente seu saldo e histórico de transações.
+  Future<void> definirAlunoAtivo(String uid, bool ativo) async {
+    final now = _nowIso();
+    if (_isSandboxMode) {
+      final a = _sandboxAlunos[uid];
+      if (a != null) {
+        _sandboxAlunos[uid] = a.copyWith(ativo: ativo, updatedAt: now);
+      }
+      return;
+    }
+
+    final db = await _db;
+    await db.update(
+      'alunos',
+      {
+        'ativo': ativo ? 1 : 0,
+        'updated_at': now,
+        'synced': 0,
+      },
+      where: 'uid = ?',
+      whereArgs: [uid],
+    );
+  }
+
+  /// Atualiza avatar_id, avatar_config e/ou foto_base64 (comprimida) do aluno e marca para sincronizar com o Firestore.
+  Future<AlunoModel?> atualizarMidiaAluno({
+    required String uid,
+    String? avatarId,
+    AvatarConfig? avatarConfig,
+    String? fotoBase64,
+    bool limparAvatar = false,
+    bool limparFoto = false,
+  }) async {
+    final now = _nowIso();
+    final atual = await buscarAlunoPorUid(uid);
+    if (atual == null) return null;
+
+    final novoAvatar = limparAvatar ? null : (avatarId ?? atual.avatarId);
+    final novaConfig = avatarConfig ?? atual.avatarConfig;
+    final novaFoto = limparFoto ? null : (fotoBase64 ?? atual.fotoBase64);
+
+    final atualizado = AlunoModel(
+      uid: atual.uid,
+      tagAtualUid: atual.tagAtualUid,
+      tagsAntigas: atual.tagsAntigas,
+      avatarId: novoAvatar,
+      avatarConfig: novaConfig,
+      corCracha: atual.corCracha,
+      fotoBase64: novaFoto,
+      nome: atual.nome,
+      turma: atual.turma,
+      saldoTalentos: atual.saldoTalentos,
+      ativo: atual.ativo,
+      updatedAt: now,
+      synced: false,
+    );
+
+    if (_isSandboxMode) {
+      _sandboxAlunos[atual.uid] = atualizado;
+      return atualizado;
+    }
+
+    final db = await _db;
+    await db.update(
+      'alunos',
+      {
+        'avatar_id': novoAvatar,
+        'avatar_config': novaConfig.isDefault ? null : novaConfig.toJsonString(),
+        'foto_base64': novaFoto,
+        'updated_at': now,
+        'synced': 0,
+      },
+      where: 'uid = ?',
+      whereArgs: [atual.uid],
+    );
+    return atualizado;
+  }
+
   Future<List<AlunoModel>> listarAlunos({bool apenasAtivos = true}) async {
     if (_isSandboxMode) {
       var list = _sandboxAlunos.values.toList();
@@ -303,17 +436,19 @@ class TalentosRepository {
     return results.map((e) => AlunoModel.fromMap(e)).toList();
   }
 
-  /// Lista alunos que ainda não possuem tag NFC física vinculada (UID manual começando com MANUAL_)
+  /// Lista alunos que ainda não possuem tag NFC física vinculada (tag atual vazia ou MANUAL_)
   Future<List<AlunoModel>> listarAlunosSemTag() async {
     if (_isSandboxMode) {
       final todos = await listarAlunos(apenasAtivos: true);
-      return todos.where((a) => a.uid.startsWith('MANUAL_')).toList();
+      return todos
+          .where((a) => (a.tagAtualUid ?? a.uid).startsWith('MANUAL_'))
+          .toList();
     }
 
     final db = await _db;
     final results = await db.query(
       'alunos',
-      where: 'uid LIKE ? AND ativo = 1',
+      where: "(tag_atual_uid IS NULL OR tag_atual_uid LIKE ?) AND ativo = 1",
       whereArgs: ['MANUAL_%'],
       orderBy: 'nome ASC',
     );
@@ -709,23 +844,35 @@ class TalentosRepository {
     return results.map((e) => ProdutoModel.fromMap(e)).toList();
   }
 
-  Future<void> alternarStatusEsgotado(int produtoId, bool esgotado) async {
+  Future<void> atualizarProduto(ProdutoModel produto) async {
+    if (produto.id == null) return;
+    final atualizado = produto.copyWith(
+      updatedAt: _nowIso(),
+      synced: false,
+    );
     if (_isSandboxMode) {
-      final p = _sandboxProdutos[produtoId];
-      if (p != null) {
-        _sandboxProdutos[produtoId] = p.copyWith(esgotado: esgotado, updatedAt: _nowIso());
-      }
+      _sandboxProdutos[atualizado.id!] = atualizado;
       return;
     }
 
     final db = await _db;
     await db.update(
       'produtos',
-      {
-        'esgotado': esgotado ? 1 : 0,
-        'updated_at': _nowIso(),
-        'synced': 0,
-      },
+      atualizado.toMap(),
+      where: 'id = ?',
+      whereArgs: [atualizado.id],
+    );
+  }
+
+  Future<void> deletarProduto(int produtoId) async {
+    if (_isSandboxMode) {
+      _sandboxProdutos.remove(produtoId);
+      return;
+    }
+
+    final db = await _db;
+    await db.delete(
+      'produtos',
       where: 'id = ?',
       whereArgs: [produtoId],
     );
@@ -753,6 +900,35 @@ class TalentosRepository {
       limit: limit,
     );
     return results.map((e) => TransacaoSaldoModel.fromMap(e)).toList();
+  }
+
+  /// Lista o histórico geral de operações (entradas, saídas e ajustes)
+  /// com o nome do aluno associado, para auditoria no Painel Administrativo.
+  Future<List<({TransacaoSaldoModel transacao, String alunoNome})>>
+      listarHistoricoOperacoes({int limit = 100}) async {
+    if (_isSandboxMode) {
+      final list = _sandboxTransacoes.take(limit).map((t) {
+        final nome = _sandboxAlunos[t.alunoUid]?.nome ?? t.alunoUid;
+        return (transacao: t, alunoNome: nome);
+      }).toList();
+      return list;
+    }
+
+    final db = await _db;
+    final rows = await db.rawQuery('''
+      SELECT t.*, COALESCE(a.nome, t.aluno_uid) AS aluno_nome
+      FROM transacoes_saldo t
+      LEFT JOIN alunos a ON a.uid = t.aluno_uid
+      ORDER BY t.created_at DESC
+      LIMIT ?
+    ''', [limit]);
+
+    return rows
+        .map((r) => (
+              transacao: TransacaoSaldoModel.fromMap(r),
+              alunoNome: (r['aluno_nome'] as String?) ?? 'Aluno',
+            ))
+        .toList();
   }
 
   // ==========================================
@@ -845,8 +1021,24 @@ class TalentosRepository {
         if (uid == null) continue;
 
         final local = await txn.query('alunos', where: 'uid = ?', whereArgs: [uid], limit: 1);
-        final dadosParaSalvar = {
+        final tagsAntigasRemoto = remoto['tags_antigas'];
+        final String? tagsAntigasJson = tagsAntigasRemoto is String
+            ? tagsAntigasRemoto
+            : (tagsAntigasRemoto is List ? jsonEncode(tagsAntigasRemoto) : null);
+
+        final avatarCfgRemoto = remoto['avatar_config'];
+        final String? avatarCfgJson = avatarCfgRemoto is String
+            ? avatarCfgRemoto
+            : (avatarCfgRemoto is Map ? jsonEncode(avatarCfgRemoto) : null);
+
+        final dadosParaSalvar = <String, dynamic>{
           'uid': uid,
+          'tag_atual_uid': (remoto['tag_atual_uid'] as String?) ?? uid,
+          'tags_antigas': ?tagsAntigasJson,
+          if (remoto.containsKey('avatar_id')) 'avatar_id': remoto['avatar_id'],
+          'avatar_config': ?avatarCfgJson,
+          if (remoto.containsKey('cor_cracha')) 'cor_cracha': remoto['cor_cracha'],
+          if (remoto.containsKey('foto_base64')) 'foto_base64': remoto['foto_base64'],
           'nome': remoto['nome'] ?? 'Aluno',
           'turma': remoto['turma'],
           'saldo_talentos': (remoto['saldo_talentos'] as num?)?.toInt() ?? 0,
@@ -884,8 +1076,10 @@ class TalentosRepository {
         if (id == null) continue;
 
         final local = await txn.query('produtos', where: 'id = ?', whereArgs: [id], limit: 1);
-        final dadosParaSalvar = {
+        final dadosParaSalvar = <String, dynamic>{
           'id': id,
+          if (remoto.containsKey('icone_id')) 'icone_id': remoto['icone_id'],
+          if (remoto.containsKey('foto_base64')) 'foto_base64': remoto['foto_base64'],
           'nome': remoto['nome'] ?? 'Produto',
           'valor_talentos': (remoto['valor_talentos'] as num?)?.toInt() ?? 1,
           'estoque': (remoto['estoque'] as num?)?.toInt() ?? 0,

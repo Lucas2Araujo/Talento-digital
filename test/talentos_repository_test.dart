@@ -1,8 +1,11 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:talento_digital/database/app_database.dart';
 import 'package:talento_digital/database/models.dart';
 import 'package:talento_digital/database/talentos_repository.dart';
+import 'package:talento_digital/services/cracha_export_service.dart';
 
 class TestAppDatabase extends AppDatabase {
   final Database _customDb;
@@ -37,6 +40,8 @@ void main() {
               tag_atual_uid TEXT,
               tags_antigas TEXT,
               avatar_id TEXT,
+              avatar_config TEXT,
+              cor_cracha TEXT,
               foto_base64 TEXT,
               nome TEXT NOT NULL,
               turma TEXT,
@@ -384,6 +389,161 @@ void main() {
         ),
         throwsA(isA<SaldoInsuficienteException>()),
       );
+    });
+
+    test('listarAlunosSemTag exclui aluno manual após vincular tag física', () async {
+      final manualUid = 'MANUAL_TESTE_1';
+      await repo.cadastrarAluno(AlunoModel(
+        uid: manualUid,
+        tagAtualUid: manualUid,
+        nome: 'Criança Manual',
+        turma: 'Primários',
+        corCracha: 'azul',
+        updatedAt: DateTime.now().toIso8601String(),
+      ));
+
+      final semTagAntes = await repo.listarAlunosSemTag();
+      expect(semTagAntes.any((a) => a.uid == manualUid), isTrue);
+
+      await repo.vincularTagAoAluno(
+        uidAntigo: manualUid,
+        novoUidTag: '04AABBCCDD1122',
+      );
+
+      final semTagDepois = await repo.listarAlunosSemTag();
+      expect(semTagDepois.any((a) => a.uid == manualUid), isFalse);
+
+      final busca = await repo.buscarAlunoPorTag('04AABBCCDD1122');
+      expect(busca, isA<BuscaTagResultEncontradoAtivo>());
+      expect((busca as BuscaTagResultEncontradoAtivo).aluno.nome, equals('Criança Manual'));
+    });
+
+    test('ensureSchemaUpToDate migra banco v1 legado sem perder dados', () async {
+      final legacyDb = await databaseFactoryFfi.openDatabase(
+        inMemoryDatabasePath,
+        options: OpenDatabaseOptions(
+          version: 1,
+          onCreate: (d, v) async {
+            await d.execute('''
+              CREATE TABLE alunos (
+                uid TEXT PRIMARY KEY,
+                nome TEXT NOT NULL,
+                turma TEXT,
+                saldo_talentos INTEGER NOT NULL DEFAULT 0,
+                ativo INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL,
+                synced INTEGER NOT NULL DEFAULT 0
+              )
+            ''');
+            await d.execute('''
+              CREATE TABLE produtos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nome TEXT NOT NULL,
+                valor_talentos INTEGER NOT NULL,
+                estoque INTEGER NOT NULL DEFAULT 0,
+                esgotado INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL,
+                synced INTEGER NOT NULL DEFAULT 0
+              )
+            ''');
+          },
+        ),
+      );
+
+      try {
+        await legacyDb.insert('alunos', {
+          'uid': 'LEGADO_01',
+          'nome': 'Aluno Legado',
+          'saldo_talentos': 12,
+          'ativo': 1,
+          'updated_at': DateTime.now().toIso8601String(),
+          'synced': 0,
+        });
+
+        await AppDatabase.ensureSchemaUpToDate(legacyDb);
+
+        final legacyRepo = TalentosRepository(TestAppDatabase(legacyDb));
+        final buscaLegado = await legacyRepo.buscarAlunoPorTag('LEGADO_01');
+        expect(buscaLegado, isA<BuscaTagResultEncontradoAtivo>());
+        expect((buscaLegado as BuscaTagResultEncontradoAtivo).aluno.tagAtualUid, equals('LEGADO_01'));
+
+        final buscaNova = await legacyRepo.buscarAlunoPorTag('TAG_INEXISTENTE');
+        expect(buscaNova, isA<BuscaTagResultNaoCadastrado>());
+
+        // Deve conseguir inserir aluno manual com avatar e corCracha após migração
+        await legacyRepo.cadastrarAluno(AlunoModel(
+          uid: 'MANUAL_POS_MIGRACAO',
+          tagAtualUid: 'MANUAL_POS_MIGRACAO',
+          nome: 'Novo Sem Tag',
+          avatarId: 'leao',
+          corCracha: 'verde',
+          updatedAt: DateTime.now().toIso8601String(),
+        ));
+        final semTag = await legacyRepo.listarAlunosSemTag();
+        expect(semTag.length, equals(1));
+        expect(semTag.first.nome, equals('Novo Sem Tag'));
+
+        // Deve conseguir atualizar avatar + AvatarConfig e persistir no SQLite
+        final atualizado = await legacyRepo.atualizarMidiaAluno(
+          uid: 'MANUAL_POS_MIGRACAO',
+          avatarId: 'owl',
+          avatarConfig: const AvatarConfig(
+            formato: 'quadrado',
+            corFundo: 'azul',
+            corDetalhe: 'amarelo',
+            adereco: 'coroa',
+          ),
+        );
+        expect(atualizado?.avatarId, equals('owl'));
+        expect(atualizado?.avatarConfig.formato, equals('quadrado'));
+        expect(atualizado?.avatarConfig.adereco, equals('coroa'));
+
+        final recarregado = await legacyRepo.buscarAlunoPorUid('MANUAL_POS_MIGRACAO');
+        expect(recarregado?.avatarConfig.formato, equals('quadrado'));
+        expect(recarregado?.avatarConfig.corFundo, equals('azul'));
+        expect(recarregado?.avatarConfig.adereco, equals('coroa'));
+
+        // Atualiza dados (nome, turma, corCracha) e modoExibicao aleatorio
+        final editado = await legacyRepo.atualizarDadosAluno(
+          uid: 'MANUAL_POS_MIGRACAO',
+          nome: 'Novo Nome Editado',
+          turma: 'Juvenis',
+          corCracha: 'roxo',
+        );
+        expect(editado?.nome, equals('Novo Nome Editado'));
+        expect(editado?.turma, equals('Juvenis'));
+        expect(editado?.corCracha, equals('roxo'));
+
+        final comModo = await legacyRepo.atualizarMidiaAluno(
+          uid: 'MANUAL_POS_MIGRACAO',
+          avatarConfig: const AvatarConfig(modoExibicao: 'aleatorio'),
+        );
+        expect(comModo?.avatarConfig.modoExibicao, equals('aleatorio'));
+
+        // Arquivar e reativar preservando o registro
+        await legacyRepo.definirAlunoAtivo('MANUAL_POS_MIGRACAO', false);
+        final ativosDepois = await legacyRepo.listarAlunos(apenasAtivos: true);
+        expect(ativosDepois.any((a) => a.uid == 'MANUAL_POS_MIGRACAO'), isFalse);
+
+        await legacyRepo.definirAlunoAtivo('MANUAL_POS_MIGRACAO', true);
+        final ativosReativado = await legacyRepo.listarAlunos(apenasAtivos: true);
+        expect(ativosReativado.any((a) => a.uid == 'MANUAL_POS_MIGRACAO'), isTrue);
+      } finally {
+        await legacyDb.close();
+      }
+    });
+
+    test('CrachaExportService gera PDF 1.4 válido a partir de RGBA', () {
+      final rgba = Uint8List.fromList(List.filled(4 * 4 * 4, 255));
+      final pdfBytes = CrachaExportService.gerarPdfDeRgba(
+        rgbaBytes: rgba,
+        width: 4,
+        height: 4,
+      );
+      final header = ascii.decode(pdfBytes.sublist(0, 8));
+      final tail = ascii.decode(pdfBytes.sublist(pdfBytes.length - 6));
+      expect(header, equals('%PDF-1.4'));
+      expect(tail.trim(), equals('%%EOF'));
     });
   });
 }

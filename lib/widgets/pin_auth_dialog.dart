@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/pin_security_service.dart';
-import '../theme/adventure_theme.dart';
 
 class PinAuthDialog extends StatefulWidget {
   final String titulo;
@@ -164,7 +163,7 @@ class _PinAuthDialogState extends State<PinAuthDialog> {
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('PIN alterado com sucesso!'),
-                    backgroundColor: AdventureTheme.forestGreen,
+                    backgroundColor: Colors.green,
                   ),
                 );
                 Navigator.of(context).pop(true);
@@ -203,21 +202,67 @@ class _PinAuthDialogState extends State<PinAuthDialog> {
     }
   }
 
+  KeyEventResult _handlePhysicalKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      Navigator.of(context).pop(false);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.backspace ||
+        key == LogicalKeyboardKey.delete) {
+      _apagar();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      if (_pinBuffer.length == 4) {
+        _processarPinCompleto();
+      }
+      return KeyEventResult.handled;
+    }
+
+    final digit = _extractDigit(event);
+    if (digit != null) {
+      _onTeclaPressionada(digit);
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
+  String? _extractDigit(KeyEvent event) {
+    final ch = event.character;
+    if (ch != null && ch.length == 1 && ch.codeUnitAt(0) >= 48 && ch.codeUnitAt(0) <= 57) {
+      return ch;
+    }
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.digit0 || key == LogicalKeyboardKey.numpad0) return '0';
+    if (key == LogicalKeyboardKey.digit1 || key == LogicalKeyboardKey.numpad1) return '1';
+    if (key == LogicalKeyboardKey.digit2 || key == LogicalKeyboardKey.numpad2) return '2';
+    if (key == LogicalKeyboardKey.digit3 || key == LogicalKeyboardKey.numpad3) return '3';
+    if (key == LogicalKeyboardKey.digit4 || key == LogicalKeyboardKey.numpad4) return '4';
+    if (key == LogicalKeyboardKey.digit5 || key == LogicalKeyboardKey.numpad5) return '5';
+    if (key == LogicalKeyboardKey.digit6 || key == LogicalKeyboardKey.numpad6) return '6';
+    if (key == LogicalKeyboardKey.digit7 || key == LogicalKeyboardKey.numpad7) return '7';
+    if (key == LogicalKeyboardKey.digit8 || key == LogicalKeyboardKey.numpad8) return '8';
+    if (key == LogicalKeyboardKey.digit9 || key == LogicalKeyboardKey.numpad9) return '9';
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AdventureTheme.darkSurface : AdventureTheme.surface;
-    final cardBg = isDark ? AdventureTheme.darkSurfaceVariant : Colors.white;
-    final textColor = isDark ? AdventureTheme.darkTextLight : AdventureTheme.textDark;
-    final textMuted = isDark ? AdventureTheme.darkTextMuted : AdventureTheme.textMuted;
-    final borderColor = isDark ? AdventureTheme.darkOutline : AdventureTheme.woodBrown;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final cardBg = cs.surfaceContainerHighest.withValues(alpha: 0.55);
+    final textColor = cs.onSurface;
+    final textMuted = cs.onSurfaceVariant;
+    final borderColor = theme.dividerColor;
 
-    return Dialog(
-      backgroundColor: bgColor,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: BorderSide(color: borderColor, width: 2.5),
-      ),
+    return Focus(
+      autofocus: true,
+      onKeyEvent: _handlePhysicalKey,
+      child: Dialog(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 360),
         child: SingleChildScrollView(
@@ -229,23 +274,26 @@ class _PinAuthDialogState extends State<PinAuthDialog> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: AdventureTheme.goldCoin,
+                  color: cs.primary.withValues(alpha: 0.14),
                   shape: BoxShape.circle,
-                  border: Border.all(color: AdventureTheme.goldDark, width: 2),
                 ),
-                child: const Icon(Icons.lock_rounded, color: AdventureTheme.woodDark, size: 28),
+                child: Icon(Icons.lock_rounded, color: cs.primary, size: 28),
               ),
               const SizedBox(height: 12),
               Text(
                 widget.titulo,
                 textAlign: TextAlign.center,
-                style: AdventureTheme.titleFredoka.copyWith(fontSize: 18, color: textColor),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: textColor,
+                ),
               ),
               const SizedBox(height: 4),
               Text(
                 _getSubtituloEtapa(),
                 textAlign: TextAlign.center,
-                style: AdventureTheme.bodyNunito.copyWith(fontSize: 13, color: textMuted),
+                style: TextStyle(fontSize: 13, color: textMuted),
               ),
               const SizedBox(height: 20),
 
@@ -255,26 +303,17 @@ class _PinAuthDialogState extends State<PinAuthDialog> {
                 children: List.generate(4, (index) {
                   final preenchido = index < _pinBuffer.length;
                   return AnimatedContainer(
-                    duration: const Duration(milliseconds: 200),
+                    duration: const Duration(milliseconds: 150),
                     margin: const EdgeInsets.symmetric(horizontal: 10),
-                    width: 20,
-                    height: 20,
+                    width: 18,
+                    height: 18,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: preenchido ? AdventureTheme.goldCoin : cardBg,
+                      color: preenchido ? cs.primary : cardBg,
                       border: Border.all(
-                        color: preenchido ? AdventureTheme.goldDark : borderColor.withValues(alpha: 0.5),
-                        width: 2.2,
+                        color: preenchido ? cs.primary : borderColor,
+                        width: 2,
                       ),
-                      boxShadow: preenchido
-                          ? [
-                              BoxShadow(
-                                color: AdventureTheme.goldDark.withValues(alpha: 0.4),
-                                blurRadius: 6,
-                                spreadRadius: 1,
-                              ),
-                            ]
-                          : null,
                     ),
                   );
                 }),
@@ -287,7 +326,11 @@ class _PinAuthDialogState extends State<PinAuthDialog> {
                 child: _erroMsg.isNotEmpty
                     ? Text(
                         _erroMsg,
-                        style: const TextStyle(color: AdventureTheme.errorCoral, fontSize: 12, fontWeight: FontWeight.bold),
+                        style: TextStyle(
+                          color: cs.error,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
                       )
                     : null,
               ),
@@ -295,23 +338,28 @@ class _PinAuthDialogState extends State<PinAuthDialog> {
               const SizedBox(height: 8),
 
               // Teclado Numérico Touch
-              _buildTecladoNumerico(cardBg, textColor, borderColor),
+              _buildTecladoNumerico(cardBg, textColor, borderColor, cs),
 
               const SizedBox(height: 12),
 
               // Botão Cancelar
               TextButton(
                 onPressed: () => Navigator.of(context).pop(false),
-                child: Text('Cancelar', style: TextStyle(color: textMuted, fontWeight: FontWeight.bold)),
+                child: Text(
+                  'Cancelar',
+                  style: TextStyle(color: textMuted, fontWeight: FontWeight.w700),
+                ),
               ),
             ],
           ),
         ),
       ),
+    ),
     );
   }
 
-  Widget _buildTecladoNumerico(Color btnBg, Color txtColor, Color border) {
+  Widget _buildTecladoNumerico(
+      Color btnBg, Color txtColor, Color border, ColorScheme cs) {
     return Table(
       children: [
         TableRow(
@@ -337,9 +385,9 @@ class _PinAuthDialogState extends State<PinAuthDialog> {
         ),
         TableRow(
           children: [
-            _buildKeypadBtn('C', btnBg, AdventureTheme.errorCoral, border, onTap: _limpar),
+            _buildKeypadBtn('C', btnBg, cs.error, border, onTap: _limpar),
             _buildKeypadBtn('0', btnBg, txtColor, border),
-            _buildKeypadBtn('⌫', btnBg, AdventureTheme.goldDark, border, onTap: _apagar),
+            _buildKeypadBtn('⌫', btnBg, cs.primary, border, onTap: _apagar),
           ],
         ),
       ],
@@ -355,20 +403,27 @@ class _PinAuthDialogState extends State<PinAuthDialog> {
   }) {
     return Padding(
       padding: const EdgeInsets.all(4.0),
-      child: AdventureButton(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        backgroundColor: btnBg,
-        borderColor: border.withValues(alpha: 0.6),
-        shadowColor: border,
-        borderRadius: 14,
-        onPressed: onTap ?? () => _onTeclaPressionada(rotulo),
-        child: Center(
-          child: Text(
-            rotulo,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: txtColor,
+      child: Material(
+        color: btnBg,
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: onTap ?? () => _onTeclaPressionada(rotulo),
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: border),
+            ),
+            child: Center(
+              child: Text(
+                rotulo,
+                style: TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: txtColor,
+                ),
+              ),
             ),
           ),
         ),

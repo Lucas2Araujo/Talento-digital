@@ -47,3 +47,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Pacote bruto de avatares (os PNGs usados já estão em assets/avatars/ e assets/avatars_square/)
+kenney_animal-pack-remastered/

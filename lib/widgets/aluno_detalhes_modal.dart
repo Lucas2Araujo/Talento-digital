@@ -1,9 +1,14 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import '../database/models.dart';
+import '../database/platform_io_helper.dart';
 import '../database/talentos_repository.dart';
+import '../services/app_feedback.dart';
 import '../services/image_helper_service.dart';
+import '../services/nfc_usb_listener.dart';
 import '../services/pin_security_service.dart';
-import '../theme/adventure_theme.dart';
+import '../theme/app_themes.dart';
+import 'cracha_preview_dialog.dart';
 import 'pin_auth_dialog.dart';
 
 class AlunoDetalhesModal extends StatefulWidget {
@@ -26,10 +31,7 @@ class AlunoDetalhesModal extends StatefulWidget {
   }) {
     return showDialog(
       context: context,
-      barrierDismissible: true,
-      barrierColor: const Color(0xFF2D261E).withValues(alpha: 0.65),
       builder: (_) => Dialog(
-        backgroundColor: Colors.transparent,
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         child: AlunoDetalhesModal(
           alunoInicial: aluno,
@@ -63,211 +65,786 @@ class _AlunoDetalhesModalState extends State<AlunoDetalhesModal> {
         alunoUid: _aluno.uid,
         quantidade: qtd,
         motivo: motivo,
-        operador: 'Professor',
       );
-      setState(() {
-        _aluno = _aluno.copyWith(saldoTalentos: novoSaldo);
-      });
-      widget.onDataChanged();
-      if (_exibindoHistorico) _carregarHistorico();
-    } catch (e) {
+
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Erro: $e'),
-            backgroundColor: AdventureTheme.errorCoral,
-          ),
+        setState(() {
+          _aluno = _aluno.copyWith(saldoTalentos: novoSaldo);
+          _loading = false;
+        });
+        widget.onDataChanged();
+
+        AppFeedback.show(
+          context,
+          qtd > 0
+              ? '+$qtd Talentos adicionados ($motivo)'
+              : '$qtd Talentos ajustados ($motivo)',
+          backgroundColor: qtd > 0 ? Colors.green : Colors.orange.shade800,
+          groupKey: 'talentos_${_aluno.uid}',
         );
       }
-    } finally {
-      if (mounted) setState(() => _loading = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _loading = false);
+        AppFeedback.show(
+          context,
+          'Erro: $e',
+          backgroundColor: Theme.of(context).colorScheme.error,
+          groupKey: 'erro',
+        );
+      }
     }
   }
 
   Future<void> _abrirAjusteLivre() async {
-    final controller = TextEditingController();
-    final motivoCtrl = TextEditingController(text: 'Bonificação Especial');
+    final qtdCtrl = TextEditingController();
+    final motivoCtrl = TextEditingController(text: 'Ajuste do Professor');
     bool ehAdicao = true;
 
-    await showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: const BorderSide(color: AdventureTheme.woodBrown, width: 2.5),
-          ),
-          backgroundColor: AdventureTheme.surface,
-          title: Text(
-            'Ajuste Livre de Talentos',
-            style: AdventureTheme.titleFredoka.copyWith(fontSize: 18),
-          ),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+    try {
+      await showDialog(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlgState) => AlertDialog(
+            title: const Text('Outro valor'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ChoiceChip(
-                    label: const Text('+ Adicionar'),
-                    selected: ehAdicao,
-                    selectedColor: AdventureTheme.forestGreen,
-                    onSelected: (val) => setDlg(() => ehAdicao = true),
+                  SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment<bool>(
+                        value: true,
+                        icon: Icon(Icons.add, size: 16),
+                        label: Text('Adicionar'),
+                      ),
+                      ButtonSegment<bool>(
+                        value: false,
+                        icon: Icon(Icons.remove, size: 16),
+                        label: Text('Descontar'),
+                      ),
+                    ],
+                    selected: {ehAdicao},
+                    onSelectionChanged: (sel) =>
+                        setDlgState(() => ehAdicao = sel.first),
                   ),
-                  const SizedBox(width: 8),
-                  ChoiceChip(
-                    label: const Text('- Remover'),
-                    selected: !ehAdicao,
-                    selectedColor: AdventureTheme.errorCoral,
-                    onSelected: (val) => setDlg(() => ehAdicao = false),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: qtdCtrl,
+                    keyboardType: TextInputType.number,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Quantidade de Talentos',
+                      prefixIcon: Icon(Icons.stars_rounded),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: motivoCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Motivo',
+                      prefixIcon: Icon(Icons.edit_note),
+                    ),
                   ),
                 ],
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: controller,
-                keyboardType: TextInputType.number,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'Quantidade de Talentos',
-                  hintText: 'Ex: 10',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                  prefixIcon: const Icon(Icons.monetization_on, color: AdventureTheme.goldCoin),
-                ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancelar'),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: motivoCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Motivo',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                  prefixIcon: const Icon(Icons.description),
-                ),
+              FilledButton(
+                onPressed: () {
+                  final valor = int.tryParse(qtdCtrl.text.trim()) ?? 0;
+                  if (valor <= 0) return;
+                  final motivo = motivoCtrl.text.trim().isEmpty
+                      ? 'Ajuste do Professor'
+                      : motivoCtrl.text.trim();
+                  Navigator.pop(ctx);
+                  _adicionarTalentos(ehAdicao ? valor : -valor, motivo);
+                },
+                child: const Text('Confirmar'),
               ),
             ],
+          ),
+        ),
+      );
+    } finally {
+      qtdCtrl.dispose();
+      motivoCtrl.dispose();
+    }
+  }
+
+  Future<void> _dialogVincularOuTrocarTag({required bool ehSubstituicao}) async {
+    // Se a sessão do professor já está destravada, não repete PIN
+    if (!PinSecurityService.isModoProfessorAtivo.value) {
+      final autorizado = await PinAuthDialog.solicitarPin(
+        context,
+        titulo: ehSubstituicao ? 'Substituir Cartão' : 'Vincular Cartão NFC',
+        subtitulo: 'Digite o PIN para alterar o cartão de ${_aluno.nome}',
+      );
+      if (!autorizado || !mounted) return;
+      PinSecurityService.isModoProfessorAtivo.value = true;
+    }
+
+    final controllerTag = TextEditingController();
+    final dialogNfcListener = NfcUsbListener(onTagScanned: (uidLido) {
+      controllerTag.text = uidLido;
+    });
+    dialogNfcListener.start();
+
+    try {
+      await showDialog(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(
+            ehSubstituicao ? 'Substituir Cartão Perdido' : 'Vincular Cartão NFC',
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  ehSubstituicao
+                      ? 'Aproxime o NOVO cartão do leitor ou digite o UID. O saldo de ${_aluno.nome} será preservado.'
+                      : 'Aproxime o cartão NFC para vincular a ${_aluno.nome}:',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: controllerTag,
+                  autofocus: true,
+                  decoration: const InputDecoration(
+                    labelText: 'UID do Cartão',
+                    hintText: 'Ex: 041693AB8A2681',
+                    prefixIcon: Icon(Icons.nfc_rounded),
+                  ),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancelar', style: TextStyle(color: AdventureTheme.woodDark)),
+              child: const Text('Cancelar'),
             ),
-            AdventureButton(
-              backgroundColor: ehAdicao ? AdventureTheme.forestGreen : AdventureTheme.errorCoral,
-              borderColor: ehAdicao ? AdventureTheme.forestGreenDark : const Color(0xFFB24B32),
-              onPressed: () {
-                final qtd = int.tryParse(controller.text.trim()) ?? 0;
-                if (qtd > 0) {
-                  Navigator.pop(ctx);
-                  _adicionarTalentos(
-                    ehAdicao ? qtd : -qtd,
-                    motivoCtrl.text.trim().isEmpty ? 'Ajuste manual' : motivoCtrl.text.trim(),
+            FilledButton(
+              onPressed: () async {
+                final novaTag = controllerTag.text.trim().toUpperCase();
+                if (novaTag.isEmpty) return;
+
+                try {
+                  final existente =
+                      await widget.repository.buscarAlunoPorUid(novaTag);
+                  if (existente != null && existente.uid != _aluno.uid) {
+                    if (ctx.mounted) {
+                      AppFeedback.show(
+                        ctx,
+                        'Cartão já pertence a ${existente.nome}!',
+                        backgroundColor: Theme.of(ctx).colorScheme.error,
+                      );
+                    }
+                    return;
+                  }
+
+                  await widget.repository.vincularTagAoAluno(
+                    uidAntigo: _aluno.uid,
+                    novoUidTag: novaTag,
                   );
+
+                  final recarregado =
+                      await widget.repository.buscarAlunoPorUid(novaTag);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (recarregado != null && mounted) {
+                    setState(() => _aluno = recarregado);
+                    widget.onDataChanged();
+                    AppFeedback.show(
+                      context,
+                      'Cartão vinculado com sucesso!',
+                      backgroundColor: Colors.green,
+                    );
+                  }
+                } catch (e) {
+                  debugPrint('Erro ao vincular/trocar tag: $e');
+                  if (mounted) {
+                    AppFeedback.show(
+                      context,
+                      'Erro ao vincular cartão: $e',
+                      backgroundColor: Theme.of(context).colorScheme.error,
+                    );
+                  }
                 }
               },
-              child: const Text('Confirmar', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+              child: const Text('Salvar Cartão'),
             ),
           ],
         ),
-      ),
-    );
+      );
+    } finally {
+      dialogNfcListener.stop();
+      controllerTag.dispose();
+    }
   }
 
-  Future<void> _dialogVincularOuTrocarTag({required bool ehSubstituicao}) async {
-    final autorizado = await PinAuthDialog.solicitarPin(
-      context,
-      titulo: ehSubstituicao ? 'Substituir Tag Perdida' : 'Cadastrar Tag NFC',
-      subtitulo: 'Digite o PIN para alterar a tag de ${_aluno.nome}',
-    );
-    if (!autorizado || !mounted) return;
+  Future<void> _abrirEditorDados() async {
+    final nomeCtrl = TextEditingController(text: _aluno.nome);
+    final turmaCtrl = TextEditingController(text: _aluno.turma ?? '');
+    String? corCrachaSel = _aluno.corCracha;
 
-    final controllerTag = TextEditingController();
+    try {
+      await showDialog(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) {
+            final cs = Theme.of(ctx).colorScheme;
+            return AlertDialog(
+              title: const Text('Editar Dados do Aluno'),
+              content: SizedBox(
+                width: 380,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextField(
+                        controller: nomeCtrl,
+                        autofocus: true,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: const InputDecoration(
+                          labelText: 'Nome Completo *',
+                          prefixIcon: Icon(Icons.person_outline),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      TextField(
+                        controller: turmaCtrl,
+                        textCapitalization: TextCapitalization.words,
+                        decoration: const InputDecoration(
+                          labelText: 'Turma (ex: Primários, Juvenis)',
+                          prefixIcon: Icon(Icons.class_outlined),
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Cor do Crachá (usada no Crachá e no Totem)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          ChoiceChip(
+                            label: const Text('Padrão'),
+                            selected: corCrachaSel == null,
+                            onSelected: (_) =>
+                                setDlg(() => corCrachaSel = null),
+                          ),
+                          for (final entry in AppThemes.crachaColors.entries)
+                            Tooltip(
+                              message: entry.key[0].toUpperCase() +
+                                  entry.key.substring(1),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(18),
+                                onTap: () =>
+                                    setDlg(() => corCrachaSel = entry.key),
+                                child: Container(
+                                  width: 32,
+                                  height: 32,
+                                  decoration: BoxDecoration(
+                                    color: entry.value,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: corCrachaSel == entry.key
+                                          ? cs.onSurface
+                                          : Colors.transparent,
+                                      width: 2.8,
+                                    ),
+                                  ),
+                                  child: corCrachaSel == entry.key
+                                      ? const Icon(Icons.check,
+                                          size: 16, color: Colors.white)
+                                      : null,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancelar'),
+                ),
+                FilledButton(
+                  onPressed: () async {
+                    final nome = nomeCtrl.text.trim();
+                    if (nome.isEmpty) return;
+                    final atualizado =
+                        await widget.repository.atualizarDadosAluno(
+                      uid: _aluno.uid,
+                      nome: nome,
+                      turma: turmaCtrl.text.trim(),
+                      corCracha: corCrachaSel,
+                      limparCorCracha: corCrachaSel == null,
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    if (atualizado != null && mounted) {
+                      setState(() => _aluno = atualizado);
+                      widget.onDataChanged();
+                    }
+                  },
+                  child: const Text('Salvar'),
+                ),
+              ],
+            );
+          },
+        ),
+      );
+    } finally {
+      nomeCtrl.dispose();
+      turmaCtrl.dispose();
+    }
+  }
+
+  Future<void> _abrirEditorMidia() async {
+    String? avatarSelecionado = _aluno.avatarId;
+    AvatarConfig configAtual = _aluno.avatarConfig;
+    String? fotoBase64Atual = _aluno.fotoBase64;
+    bool processandoFoto = false;
+    String? erroFoto;
 
     await showDialog(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: AdventureTheme.woodBrown, width: 2.5),
-        ),
-        backgroundColor: AdventureTheme.surface,
-        title: Text(
-          ehSubstituicao ? 'Substituir Tag Perdida' : 'Cadastrar Tag NFC',
-          style: AdventureTheme.titleFredoka.copyWith(fontSize: 18),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              ehSubstituicao
-                  ? 'Aproxime a NOVA tag do leitor ou digite o UID. O saldo de ${_aluno.nome} será preservado.'
-                  : 'Aproxime a tag NFC para vincular a ${_aluno.nome}:',
-              style: AdventureTheme.bodyNunito.copyWith(fontSize: 13, color: AdventureTheme.textMuted),
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: controllerTag,
-              autofocus: true,
-              decoration: InputDecoration(
-                labelText: 'UID da Nova Tag',
-                hintText: 'Ex: 041693AB8A2681',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-                prefixIcon: const Icon(Icons.credit_card),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          final cs = Theme.of(ctx).colorScheme;
+          return AlertDialog(
+            title: const Text('Foto e Avatar do Aluno'),
+            content: SizedBox(
+              width: 400,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Pré-visualização combinada (foto + avatar customizado)
+                    Center(
+                      child: ImageHelperService.buildAvatarWidget(
+                        fotoBase64: fotoBase64Atual,
+                        avatarId: avatarSelecionado,
+                        avatarConfig: configAtual,
+                        nome: _aluno.nome,
+                        size: 92,
+                        borderColor: cs.primary,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Modo de Exibição (Foto + Selo / Só Avatar / Só Foto / Aleatório)
+                    Text(
+                      'Modo de exibição no perfil e Totem',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: ImageHelperService.modosExibicao.entries.map((m) {
+                        return ChoiceChip(
+                          label: Text(m.value),
+                          selected: configAtual.modoExibicao == m.key,
+                          onSelected: (_) => setDlg(() {
+                            configAtual =
+                                configAtual.copyWith(modoExibicao: m.key);
+                          }),
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Seletor Nativo de Foto (file_picker)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.tonalIcon(
+                            onPressed: processandoFoto
+                                ? null
+                                : () async {
+                                    setDlg(() {
+                                      processandoFoto = true;
+                                      erroFoto = null;
+                                    });
+                                    try {
+                                      final result = await FilePicker.pickFiles(
+                                        type: FileType.image,
+                                        withData: true,
+                                      );
+                                      if (result == null ||
+                                          result.files.isEmpty) {
+                                        if (ctx.mounted) {
+                                          setDlg(() => processandoFoto = false);
+                                        }
+                                        return;
+                                      }
+                                      final file = result.files.first;
+                                      var bytes = file.bytes;
+                                      if (bytes == null && file.path != null) {
+                                        bytes =
+                                            await readLocalFileBytes(file.path!);
+                                      }
+                                      String? comprimida;
+                                      if (bytes != null) {
+                                        comprimida = await ImageHelperService
+                                            .comprimirFotoParaBase64(bytes);
+                                      }
+                                      if (!ctx.mounted) return;
+                                      setDlg(() {
+                                        processandoFoto = false;
+                                        if (comprimida != null) {
+                                          fotoBase64Atual = comprimida;
+                                          if (configAtual.modoExibicao ==
+                                              'avatar') {
+                                            configAtual = configAtual.copyWith(
+                                                modoExibicao: 'ambos');
+                                          }
+                                        } else {
+                                          erroFoto =
+                                              'Não foi possível ler ou comprimir a imagem selecionada.';
+                                        }
+                                      });
+                                    } catch (e) {
+                                      if (ctx.mounted) {
+                                        setDlg(() {
+                                          processandoFoto = false;
+                                          erroFoto = 'Erro ao escolher foto: $e';
+                                        });
+                                      }
+                                    }
+                                  },
+                            icon: processandoFoto
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.photo_library_outlined,
+                                    size: 18),
+                            label: Text(fotoBase64Atual != null
+                                ? 'Trocar Foto'
+                                : 'Escolher Foto'),
+                          ),
+                        ),
+                        if (fotoBase64Atual != null) ...[
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'Remover foto',
+                            onPressed: () =>
+                                setDlg(() => fotoBase64Atual = null),
+                            icon: Icon(Icons.delete_outline, color: cs.error),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (erroFoto != null) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        erroFoto!,
+                        style: TextStyle(fontSize: 12, color: cs.error),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+
+                    // Seleção visual de Avatar (30 animais Kenney)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Avatar (${ImageHelperService.avatares.length} animais)',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        if (avatarSelecionado != null)
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                            ),
+                            onPressed: () =>
+                                setDlg(() => avatarSelecionado = null),
+                            child: const Text('Remover avatar'),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      height: 172,
+                      child: SingleChildScrollView(
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: ImageHelperService.avatares.entries
+                              .map((entry) {
+                            final selected = avatarSelecionado == entry.key;
+                            return Tooltip(
+                              message: entry.value.nome,
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () =>
+                                    setDlg(() => avatarSelecionado = entry.key),
+                                child: Container(
+                                  width: 58,
+                                  height: 58,
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    color: entry.value.corFundo,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: selected
+                                          ? cs.primary
+                                          : Theme.of(ctx).dividerColor,
+                                      width: selected ? 2.5 : 1,
+                                    ),
+                                  ),
+                                  child: Image.asset(
+                                    configAtual.formato == 'quadrado'
+                                        ? entry.value.squareAssetPath
+                                        : entry.value.assetPath,
+                                    fit: BoxFit.contain,
+                                    cacheWidth: 96,
+                                    errorBuilder: (_, _, _) => const Icon(
+                                      Icons.pets_rounded,
+                                      size: 24,
+                                      color: Color(0xFF1E293B),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Formato: Circular ou Quadrado
+                    Row(
+                      children: [
+                        Text(
+                          'Formato',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        SegmentedButton<String>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(
+                              value: 'circular',
+                              label: Text('Circular'),
+                            ),
+                            ButtonSegment(
+                              value: 'quadrado',
+                              label: Text('Quadrado'),
+                            ),
+                          ],
+                          selected: {configAtual.formato},
+                          onSelectionChanged: (sel) => setDlg(() {
+                            configAtual =
+                                configAtual.copyWith(formato: sel.first);
+                          }),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Cor do fundo
+                    Text(
+                      'Cor do fundo',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Padrão'),
+                          selected: configAtual.corFundo == null,
+                          onSelected: (_) => setDlg(() {
+                            configAtual =
+                                configAtual.copyWith(limparCorFundo: true);
+                          }),
+                        ),
+                        for (final c
+                            in ImageHelperService.avatarPalette.entries)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => setDlg(() {
+                              configAtual =
+                                  configAtual.copyWith(corFundo: c.key);
+                            }),
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: c.value,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: configAtual.corFundo == c.key
+                                      ? cs.onSurface
+                                      : Colors.transparent,
+                                  width: 2.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Cor da borda / detalhe
+                    Text(
+                      'Cor da borda / detalhe',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Padrão'),
+                          selected: configAtual.corDetalhe == null,
+                          onSelected: (_) => setDlg(() {
+                            configAtual =
+                                configAtual.copyWith(limparCorDetalhe: true);
+                          }),
+                        ),
+                        for (final c
+                            in ImageHelperService.avatarPalette.entries)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(16),
+                            onTap: () => setDlg(() {
+                              configAtual =
+                                  configAtual.copyWith(corDetalhe: c.key);
+                            }),
+                            child: Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: c.value,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: configAtual.corDetalhe == c.key
+                                      ? cs.onSurface
+                                      : Colors.transparent,
+                                  width: 2.5,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+
+                    // Adereços
+                    Text(
+                      'Adereço',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: ImageHelperService.aderecos.entries.map((ad) {
+                        return ChoiceChip(
+                          label: Text(ad.value),
+                          selected: configAtual.adereco == ad.key,
+                          onSelected: (_) => setDlg(() {
+                            configAtual =
+                                configAtual.copyWith(adereco: ad.key);
+                          }),
+                        );
+                      }).toList(),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancelar', style: TextStyle(color: AdventureTheme.woodDark)),
-          ),
-          AdventureButton(
-            onPressed: () async {
-              final novaTag = controllerTag.text.trim().toUpperCase();
-              if (novaTag.isEmpty) return;
-
-              final existente = await widget.repository.buscarAlunoPorUid(novaTag);
-              if (existente != null && existente.uid != _aluno.uid) {
-                if (ctx.mounted) {
-                  ScaffoldMessenger.of(ctx).showSnackBar(
-                    SnackBar(
-                      content: Text('Tag já pertence a ${existente.nome}!'),
-                      backgroundColor: AdventureTheme.errorCoral,
-                    ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancelar'),
+              ),
+              FilledButton(
+                onPressed: () async {
+                  final atualizado =
+                      await widget.repository.atualizarMidiaAluno(
+                    uid: _aluno.uid,
+                    avatarId: avatarSelecionado,
+                    avatarConfig: configAtual,
+                    fotoBase64: fotoBase64Atual,
+                    limparAvatar: avatarSelecionado == null,
+                    limparFoto: fotoBase64Atual == null,
                   );
-                }
-                return;
-              }
-
-              if (!ctx.mounted) return;
-              Navigator.pop(ctx);
-              await widget.repository.vincularTagAoAluno(
-                uidAntigo: _aluno.uid,
-                novoUidTag: novaTag,
-              );
-
-              final recarregado = await widget.repository.buscarAlunoPorUid(novaTag);
-              if (recarregado != null && mounted) {
-                setState(() => _aluno = recarregado);
-                widget.onDataChanged();
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Tag vinculada com sucesso!'),
-                    backgroundColor: AdventureTheme.forestGreen,
-                  ),
-                );
-              }
-            },
-            child: const Text('Salvar Tag', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-          ),
-        ],
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (atualizado != null && mounted) {
+                    setState(() => _aluno = atualizado);
+                    widget.onDataChanged();
+                  }
+                },
+                child: const Text('Salvar'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
 
   Future<void> _carregarHistorico() async {
-    final list = await widget.repository.listarTransacoesDoAluno(_aluno.uid, limit: 15);
+    final list = await widget.repository.listarTransacoesDoAluno(
+      _aluno.uid,
+      limit: 15,
+    );
     if (mounted) {
       setState(() {
         _historico = list;
@@ -278,459 +855,400 @@ class _AlunoDetalhesModalState extends State<AlunoDetalhesModal> {
 
   @override
   Widget build(BuildContext context) {
-    final nivel = (_aluno.saldoTalentos ~/ 20) + 1;
-    final isManual = _aluno.uid.startsWith('MANUAL_');
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isManual = (_aluno.tagAtualUid ?? _aluno.uid).startsWith('MANUAL_');
 
-    return Stack(
-      clipBehavior: Clip.none,
-      alignment: Alignment.topCenter,
-      children: [
-        // 1. Container do Crachá
-        Container(
-          constraints: const BoxConstraints(maxWidth: 480),
-          decoration: BoxDecoration(
-            color: AdventureTheme.surface,
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: AdventureTheme.woodBrown, width: 3.5),
-            boxShadow: const [
-              BoxShadow(
-                color: AdventureTheme.woodDark,
-                offset: Offset(0, 10),
-                blurRadius: 0,
-              ),
-            ],
-          ),
-          padding: const EdgeInsets.fromLTRB(20, 28, 20, 20),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                // Linha de Cabeçalho: Status NFC + Fechar
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFD8F3DC),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AdventureTheme.forestGreenDark.withValues(alpha: 0.3)),
-                      ),
-                      child: Row(
-                        children: const [
-                          Icon(Icons.check_circle, size: 14, color: AdventureTheme.forestGreenDark),
-                          SizedBox(width: 4),
-                          Text(
-                            'CRACHÁ MÁGICO',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w900,
-                              color: AdventureTheme.forestGreenDark,
-                              letterSpacing: 0.8,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close, color: AdventureTheme.woodDark, size: 22),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-
-                // 2. Avatar Circular 120x120 com borda dourada e Nível
-                Stack(
-                  alignment: Alignment.bottomRight,
-                  children: [
-                    ImageHelperService.buildAvatarWidget(
-                      fotoBase64: _aluno.fotoBase64,
-                      avatarId: _aluno.avatarId,
-                      nome: _aluno.nome,
-                      size: 110,
-                      borderWidth: 4,
-                      borderColor: AdventureTheme.goldCoin,
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: AdventureTheme.goldCoin,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AdventureTheme.woodBrown, width: 1.8),
-                        boxShadow: const [
-                          BoxShadow(color: AdventureTheme.woodDark, offset: Offset(0, 2), blurRadius: 0),
-                        ],
-                      ),
-                      child: Text(
-                        '⭐ Lvl $nivel',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w900,
-                          color: AdventureTheme.woodDark,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                // Nome Completo
-                Text(
-                  _aluno.nome,
-                  textAlign: TextAlign.center,
-                  style: AdventureTheme.titleFredoka.copyWith(fontSize: 22),
-                ),
-                const SizedBox(height: 6),
-
-                // Chips de Turma e ID
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  alignment: WrapAlignment.center,
-                  children: [
-                    if (_aluno.turma != null && _aluno.turma!.isNotEmpty)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: AdventureTheme.skyBlue.withValues(alpha: 0.2),
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: AdventureTheme.skyBlueDark.withValues(alpha: 0.4)),
-                        ),
-                        child: Text(
-                          'Turma: ${_aluno.turma}',
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AdventureTheme.skyBlueDark),
-                        ),
-                      ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: AdventureTheme.woodBrown.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: AdventureTheme.woodBrown.withValues(alpha: 0.3)),
-                      ),
-                      child: Text(
-                        isManual ? 'Sem Tag NFC' : 'Tag: ${_aluno.tagAtualUid ?? _aluno.uid}',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AdventureTheme.woodDark),
-                      ),
-                    ),
-                  ],
-                ),
-
-                // Gestão de Tag no Modo Professor
-                if (PinSecurityService.isModoProfessorAtivo.value) ...[
-                  const SizedBox(height: 6),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      foregroundColor: isManual ? AdventureTheme.forestGreen : AdventureTheme.woodBrown,
-                    ),
-                    icon: Icon(isManual ? Icons.add_link : Icons.swap_horiz, size: 16),
-                    label: Text(
-                      isManual ? 'Cadastrar Tag NFC' : 'Substituir Tag Perdida',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                    ),
-                    onPressed: () => _dialogVincularOuTrocarTag(ehSubstituicao: !isManual),
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 480),
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Cabeçalho do modal
+              Row(
+                children: [
+                  ImageHelperService.buildAvatarWidget(
+                    fotoBase64: _aluno.fotoBase64,
+                    avatarId: _aluno.avatarId,
+                    avatarConfig: _aluno.avatarConfig,
+                    nome: _aluno.nome,
+                    size: 72,
                   ),
-                ],
-                const SizedBox(height: 14),
-
-                // 3. Baú do Tesouro (Saldo de Talentos)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFFF9E6),
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: AdventureTheme.goldCoin, width: 2.5),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: AdventureTheme.goldCoin,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: AdventureTheme.goldDark, width: 2),
-                          boxShadow: const [
-                            BoxShadow(color: AdventureTheme.goldDark, offset: Offset(0, 3), blurRadius: 0),
-                          ],
-                        ),
-                        child: const Icon(Icons.monetization_on, color: AdventureTheme.woodDark, size: 30),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'TESOURO NO BAÚ',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: 1,
-                                color: AdventureTheme.woodBrown,
-                              ),
-                            ),
-                            Text(
-                              '${_aluno.saldoTalentos} Talentos',
-                              style: AdventureTheme.titleFredoka.copyWith(fontSize: 24, color: AdventureTheme.woodDark),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-
-                // 4. Painel do Professor (quando desbloqueado)
-                if (PinSecurityService.isModoProfessorAtivo.value) ...[
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.white.withValues(alpha: 0.9),
-                      borderRadius: BorderRadius.circular(18),
-                      border: Border.all(color: AdventureTheme.woodBrown.withValues(alpha: 0.4), width: 1.5),
-                    ),
+                  const SizedBox(width: 14),
+                  Expanded(
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: const [
-                            Icon(Icons.military_tech, color: AdventureTheme.forestGreen, size: 18),
-                            SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                'Painel do Professor • Recompensas',
-                                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w900, color: AdventureTheme.woodDark),
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ),
-                          ],
+                        Text(
+                          _aluno.nome,
+                          style: theme.textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: cs.onSurface,
+                          ),
                         ),
-                        const SizedBox(height: 10),
-                        Row(
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
                           children: [
-                            Expanded(
-                              child: AdventureButton(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                backgroundColor: AdventureTheme.forestGreen,
-                                borderColor: AdventureTheme.forestGreenDark,
-                                onPressed: _loading ? null : () => _adicionarTalentos(1, 'Presença na Escola Sabatina'),
-                                child: Column(
-                                  children: const [
-                                    Text('Presença', style: TextStyle(fontSize: 10, color: Colors.white70)),
-                                    Text('+1 🪙', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: AdventureButton(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                backgroundColor: AdventureTheme.skyBlue,
-                                borderColor: AdventureTheme.skyBlueDark,
-                                onPressed: _loading ? null : () => _adicionarTalentos(2, 'Bíblia / Lição'),
-                                child: Column(
-                                  children: const [
-                                    Text('Bíblia', style: TextStyle(fontSize: 10, color: Colors.white70)),
-                                    Text('+2 🪙', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: AdventureButton(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                backgroundColor: AdventureTheme.goldCoin,
-                                borderColor: AdventureTheme.goldDark,
-                                onPressed: _loading ? null : () => _adicionarTalentos(5, 'Lição Completa'),
-                                child: Column(
-                                  children: const [
-                                    Text('Lição', style: TextStyle(fontSize: 10, color: AdventureTheme.woodDark)),
-                                    Text('+5 🪙', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: AdventureTheme.woodDark)),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: AdventureButton(
-                                padding: const EdgeInsets.symmetric(vertical: 8),
-                                backgroundColor: AdventureTheme.errorCoral,
-                                borderColor: const Color(0xFFB24B32),
-                                onPressed: _loading ? null : () => _adicionarTalentos(10, 'Missão / Especial'),
-                                child: Column(
-                                  children: const [
-                                    Text('Missão', style: TextStyle(fontSize: 10, color: Colors.white70)),
-                                    Text('+10 🪙', style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold, color: Colors.white)),
-                                  ],
-                                ),
-                              ),
+                            if (_aluno.turma != null && _aluno.turma!.isNotEmpty)
+                              _infoTag(context, 'Turma: ${_aluno.turma}'),
+                            _infoTag(
+                              context,
+                              isManual
+                                  ? 'Sem cartão'
+                                  : 'Cartão: ${_aluno.tagAtualUid ?? _aluno.uid}',
                             ),
                           ],
-                        ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: AdventureTheme.woodBrown, style: BorderStyle.solid),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                          ),
-                          icon: const Icon(Icons.tune, size: 16, color: AdventureTheme.woodDark),
-                          label: const Text(
-                            'Valor Livre (+/-) ou Bonificação',
-                            style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AdventureTheme.woodDark),
-                          ),
-                          onPressed: _loading ? null : _abrirAjusteLivre,
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(height: 10),
+                  IconButton(
+                    icon: Icon(Icons.close, color: cs.onSurfaceVariant),
+                    onPressed: () => Navigator.pop(context),
+                  ),
                 ],
+              ),
 
-                // 5. Histórico de Conquistas
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AdventureTheme.woodDark,
-                    side: const BorderSide(color: AdventureTheme.woodBrown),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                  icon: Icon(_exibindoHistorico ? Icons.keyboard_arrow_up : Icons.history_edu, size: 18),
-                  label: Text(
-                    _exibindoHistorico ? 'Ocultar Extrato' : 'Ver Últimas Conquistas',
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
-                  ),
-                  onPressed: () {
-                    if (_exibindoHistorico) {
-                      setState(() => _exibindoHistorico = false);
-                    } else {
-                      _carregarHistorico();
-                    }
-                  },
-                ),
-
-                if (_exibindoHistorico) ...[
-                  const SizedBox(height: 8),
-                  if (_historico == null)
-                    const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: CircularProgressIndicator(color: AdventureTheme.forestGreen),
-                    )
-                  else if (_historico!.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.all(8),
-                      child: Text('Nenhuma movimentação ainda.', style: TextStyle(fontSize: 12, color: AdventureTheme.textMuted)),
-                    )
-                  else
-                    ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 180),
-                      child: ListView.builder(
-                        shrinkWrap: true,
-                        itemCount: _historico!.length,
-                        itemBuilder: (ctx, i) {
-                          final t = _historico![i];
-                          final ehEntrada = t.tipo == 'ENTRADA';
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 6),
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: AdventureTheme.woodBrown.withValues(alpha: 0.2)),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  ehEntrada ? Icons.add_circle : Icons.remove_circle,
-                                  size: 18,
-                                  color: ehEntrada ? AdventureTheme.forestGreen : AdventureTheme.errorCoral,
-                                ),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    t.motivo,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold, color: AdventureTheme.textDark),
-                                  ),
-                                ),
-                                Text(
-                                  '${ehEntrada ? '+' : '-'}${t.quantidade} 🪙',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 13,
-                                    color: ehEntrada ? AdventureTheme.forestGreen : AdventureTheme.errorCoral,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
+              // Gestão de cartão, edição, crachá e mídia no Modo Professor
+              if (PinSecurityService.isModoProfessorAtivo.value) ...[
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 4,
+                  runSpacing: 4,
+                  children: [
+                    TextButton.icon(
+                      icon: const Icon(Icons.edit_outlined, size: 16),
+                      label: const Text('Editar Dados'),
+                      onPressed: _abrirEditorDados,
                     ),
-                ],
-              ],
-            ),
-          ),
-        ),
-
-        // Presilha Virtual do Crachá no topo
-        Positioned(
-          top: -34,
-          child: Column(
-            children: [
-              // Fita verde floresta com listras douradas
-              Container(
-                width: 64,
-                height: 24,
-                decoration: BoxDecoration(
-                  color: AdventureTheme.forestGreen,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(8)),
-                  border: Border.all(color: AdventureTheme.forestGreenDark, width: 2),
-                  boxShadow: const [
-                    BoxShadow(color: AdventureTheme.woodDark, offset: Offset(0, 2), blurRadius: 0),
+                    TextButton.icon(
+                      icon: const Icon(Icons.badge_outlined, size: 16),
+                      label: const Text('Gerar Crachá'),
+                      onPressed: () =>
+                          CrachaPreviewDialog.show(context, aluno: _aluno),
+                    ),
+                    TextButton.icon(
+                      icon: Icon(
+                        isManual ? Icons.add_link : Icons.swap_horiz,
+                        size: 16,
+                      ),
+                      label: Text(
+                        isManual ? 'Vincular Cartão' : 'Substituir Cartão',
+                      ),
+                      onPressed: () =>
+                          _dialogVincularOuTrocarTag(ehSubstituicao: !isManual),
+                    ),
+                    TextButton.icon(
+                      icon: const Icon(Icons.photo_camera_outlined, size: 16),
+                      label: const Text('Foto / Avatar'),
+                      onPressed: _abrirEditorMidia,
+                    ),
                   ],
+                ),
+              ],
+              const SizedBox(height: 12),
+
+              // Card de Saldo
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: cs.primary.withValues(alpha: 0.10),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: cs.primary.withValues(alpha: 0.3)),
                 ),
                 child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                   children: [
-                    Container(width: 4, height: double.infinity, color: AdventureTheme.goldCoin),
-                    Container(width: 4, height: double.infinity, color: AdventureTheme.goldCoin),
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: cs.primary,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(Icons.stars_rounded,
+                          color: cs.onPrimary, size: 24),
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'SALDO ATUAL',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.8,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          Text(
+                            '${_aluno.saldoTalentos} Talentos',
+                            style: theme.textTheme.headlineMedium?.copyWith(
+                              fontSize: 32,
+                              fontWeight: FontWeight.w900,
+                              color: cs.onSurface,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
-              // Clipe metálico dourado
-              Container(
-                width: 44,
-                height: 12,
-                decoration: BoxDecoration(
-                  gradient: const LinearGradient(
-                    colors: [Color(0xFFFFE898), AdventureTheme.goldCoin],
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
+              const SizedBox(height: 14),
+
+              // Painel de Recompensas (Modo Professor)
+              if (PinSecurityService.isModoProfessorAtivo.value) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: theme.dividerColor),
                   ),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(color: AdventureTheme.woodBrown, width: 1.5),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Adicionar Talentos',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          _quickAddBtn(
+                            context,
+                            icon: Icons.event_available_rounded,
+                            label: 'Presença',
+                            valorText: '+1',
+                            onTap: _loading
+                                ? null
+                                : () => _adicionarTalentos(
+                                      1,
+                                      'Presença na Escola Sabatina',
+                                    ),
+                          ),
+                          const SizedBox(width: 8),
+                          _quickAddBtn(
+                            context,
+                            icon: Icons.menu_book_rounded,
+                            label: 'Bíblia',
+                            valorText: '+2',
+                            onTap: _loading
+                                ? null
+                                : () => _adicionarTalentos(2, 'Bíblia / Lição'),
+                          ),
+                          const SizedBox(width: 8),
+                          _quickAddBtn(
+                            context,
+                            icon: Icons.fact_check_rounded,
+                            label: 'Lição',
+                            valorText: '+5',
+                            onTap: _loading
+                                ? null
+                                : () => _adicionarTalentos(5, 'Lição Completa'),
+                          ),
+                          const SizedBox(width: 8),
+                          _quickAddBtn(
+                            context,
+                            icon: Icons.workspace_premium_rounded,
+                            label: 'Especial',
+                            valorText: '+10',
+                            onTap: _loading
+                                ? null
+                                : () => _adicionarTalentos(10, 'Atividade Especial'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.tune, size: 16),
+                        label: const Text('Outro valor'),
+                        onPressed: _loading ? null : _abrirAjusteLivre,
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              // Furo do crachá
-              Container(
-                width: 24,
-                height: 4,
-                margin: const EdgeInsets.only(top: 2),
-                decoration: BoxDecoration(
-                  color: AdventureTheme.woodDark.withValues(alpha: 0.8),
-                  borderRadius: BorderRadius.circular(4),
+                const SizedBox(height: 10),
+              ],
+
+              // Histórico
+              OutlinedButton.icon(
+                icon: Icon(
+                  _exibindoHistorico
+                      ? Icons.keyboard_arrow_up
+                      : Icons.history_rounded,
+                  size: 18,
                 ),
+                label: Text(
+                  _exibindoHistorico ? 'Ocultar Histórico' : 'Ver Histórico',
+                ),
+                onPressed: () {
+                  if (_exibindoHistorico) {
+                    setState(() => _exibindoHistorico = false);
+                  } else {
+                    _carregarHistorico();
+                  }
+                },
               ),
+
+              if (_exibindoHistorico) ...[
+                const SizedBox(height: 10),
+                if (_historico == null)
+                  const Center(
+                    child: Padding(
+                      padding: EdgeInsets.all(12),
+                      child: CircularProgressIndicator(),
+                    ),
+                  )
+                else if (_historico!.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Text(
+                      'Nenhuma movimentação ainda.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                  )
+                else
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 180),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: _historico!.length,
+                      itemBuilder: (ctx, i) {
+                        final t = _historico![i];
+                        final ehEntrada = t.tipo == 'ENTRADA';
+                        final cor = ehEntrada ? Colors.green : cs.error;
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: cs.surface,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: theme.dividerColor),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                ehEntrada
+                                    ? Icons.add_circle_outline
+                                    : Icons.remove_circle_outline,
+                                size: 18,
+                                color: cor,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  t.motivo,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: cs.onSurface,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${ehEntrada ? '+' : '-'}${t.quantidade} T',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                  color: cor,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+              ],
             ],
           ),
         ),
-      ],
+      ),
+    );
+  }
+
+  Widget _infoTag(BuildContext context, String text) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: cs.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+
+  Widget _quickAddBtn(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required String valorText,
+    required VoidCallback? onTap,
+  }) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Expanded(
+      child: OutlinedButton(
+        style: OutlinedButton.styleFrom(
+          backgroundColor: cs.surface,
+          foregroundColor: cs.onSurface,
+          side: BorderSide(color: cs.primary.withValues(alpha: 0.45), width: 1.2),
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        ),
+        onPressed: onTap,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18, color: cs.primary),
+            const SizedBox(height: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: cs.onSurface,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            const SizedBox(height: 2),
+            Text(
+              valorText,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: cs.primary,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -7,7 +7,7 @@ import 'platform_io_helper.dart';
 
 class AppDatabase {
   static const String _dbName = 'talentos_igreja.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 3;
 
   Database? _db;
   Future<Database>? _initFuture;
@@ -73,9 +73,14 @@ class AppDatabase {
         onCreate: (db, version) async {
           await _createTables(db);
         },
-        onOpen: (db) async {
-          // Garante que todas as tabelas existam mesmo se o banco já foi inicializado anteriormente
+        onUpgrade: (db, oldVersion, newVersion) async {
           await _createTables(db);
+          await ensureSchemaUpToDate(db);
+        },
+        onOpen: (db) async {
+          // Garante que todas as tabelas e colunas existam mesmo em bancos antigos (v1)
+          await _createTables(db);
+          await ensureSchemaUpToDate(db);
         },
       ),
     );
@@ -88,6 +93,8 @@ class AppDatabase {
         tag_atual_uid TEXT,
         tags_antigas TEXT,
         avatar_id TEXT,
+        avatar_config TEXT,
+        cor_cracha TEXT,
         foto_base64 TEXT,
         nome TEXT NOT NULL,
         turma TEXT,
@@ -149,6 +156,48 @@ class AppDatabase {
         FOREIGN KEY (produto_id) REFERENCES produtos(id) ON DELETE SET NULL
       )
     ''');
+  }
+
+  /// Garante retrocompatibilidade com bancos criados em versões anteriores,
+  /// adicionando colunas ausentes via ALTER TABLE sem perder dados existentes.
+  static Future<void> ensureSchemaUpToDate(DatabaseExecutor db) async {
+    Future<void> ensureColumns(
+      String table,
+      Map<String, String> requiredColumns,
+    ) async {
+      final info = await db.rawQuery('PRAGMA table_info($table)');
+      final existing = info
+          .map((row) => row['name']?.toString())
+          .whereType<String>()
+          .toSet();
+
+      for (final entry in requiredColumns.entries) {
+        if (!existing.contains(entry.key)) {
+          await db.execute(
+            'ALTER TABLE $table ADD COLUMN ${entry.key} ${entry.value}',
+          );
+        }
+      }
+    }
+
+    await ensureColumns('alunos', {
+      'tag_atual_uid': 'TEXT',
+      'tags_antigas': 'TEXT',
+      'avatar_id': 'TEXT',
+      'avatar_config': 'TEXT',
+      'cor_cracha': 'TEXT',
+      'foto_base64': 'TEXT',
+    });
+
+    // Backfill de tag_atual_uid para registros legados
+    await db.execute(
+      "UPDATE alunos SET tag_atual_uid = uid WHERE tag_atual_uid IS NULL OR tag_atual_uid = ''",
+    );
+
+    await ensureColumns('produtos', {
+      'icone_id': 'TEXT',
+      'foto_base64': 'TEXT',
+    });
   }
 
   Future<void> close() async {

@@ -76,10 +76,18 @@ void main() {
       ),
     ));
 
-    expect(find.text('+1 🪙'), findsOneWidget);
-    expect(find.text('+2 🪙'), findsOneWidget);
-    expect(find.text('+5 🪙'), findsOneWidget);
-    expect(find.text('+10 🪙'), findsOneWidget);
+    expect(find.text('+1'), findsOneWidget);
+    expect(find.text('+2'), findsOneWidget);
+    expect(find.text('+5'), findsOneWidget);
+    expect(find.text('+10'), findsOneWidget);
+
+    // Abre o editor de Foto / Avatar e garante que renderiza sem erro de layout/hit-test
+    await tester.tap(find.text('Foto / Avatar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Foto e Avatar do Aluno'), findsOneWidget);
+    expect(find.text('Cancelar'), findsOneWidget);
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
 
     PinSecurityService.isModoProfessorAtivo.value = false;
   });

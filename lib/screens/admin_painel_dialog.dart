@@ -1,38 +1,50 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../database/models.dart';
 import '../database/talentos_repository.dart';
+import '../services/app_feedback.dart';
 import '../services/firestore_sync_service.dart';
-import '../theme/adventure_theme.dart';
+import '../services/pin_security_service.dart';
+import '../services/sound_service.dart';
+import '../theme/app_themes.dart';
+import '../theme/totem_skins/totem_animation.dart';
+import '../theme/totem_skins/totem_skin.dart';
 import '../widgets/pin_auth_dialog.dart';
 
 class AdminPainelDialog extends StatefulWidget {
   final TalentosRepository repository;
-  final VoidCallback? onDadosAtualizados;
+  final VoidCallback? onDataChanged;
 
   const AdminPainelDialog({
     super.key,
     required this.repository,
-    this.onDadosAtualizados,
+    this.onDataChanged,
   });
 
   static Future<void> show(
     BuildContext context, {
     required TalentosRepository repository,
+    VoidCallback? onDataChanged,
     VoidCallback? onDadosAtualizados,
   }) async {
-    // Exige autenticação por PIN antes de abrir
-    final autorizado = await PinAuthDialog.solicitarPin(
-      context,
-      titulo: 'Painel Administrativo',
-      subtitulo: 'Digite o PIN para acessar a sincronização e ajustes',
-    );
+    final callback = onDataChanged ?? onDadosAtualizados;
+    // Se a sessão do professor já estiver destravada, abre direto sem repetir PIN
+    if (!PinSecurityService.isModoProfessorAtivo.value) {
+      final autorizado = await PinAuthDialog.solicitarPin(
+        context,
+        titulo: 'Painel Administrativo',
+        subtitulo: 'Digite o PIN para acessar a sincronização e ajustes',
+      );
+      if (!autorizado || !context.mounted) return;
+      PinSecurityService.isModoProfessorAtivo.value = true;
+    }
 
-    if (autorizado && context.mounted) {
+    if (context.mounted) {
       await showDialog(
         context: context,
         builder: (_) => AdminPainelDialog(
           repository: repository,
-          onDadosAtualizados: onDadosAtualizados,
+          onDataChanged: callback,
         ),
       );
     }
@@ -58,7 +70,8 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
 
   Future<void> _inicializar() async {
     final service = await FirestoreSyncService.getInstance();
-    final totalPendentes = await widget.repository.contarTotalPendentesSincronizacao();
+    final totalPendentes =
+        await widget.repository.contarTotalPendentesSincronizacao();
 
     if (mounted) {
       setState(() {
@@ -75,7 +88,8 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
     setState(() => _testandoConexao = true);
 
     final ok = await _syncService!.testarConexao();
-    final totalPendentes = await widget.repository.contarTotalPendentesSincronizacao();
+    final totalPendentes =
+        await widget.repository.contarTotalPendentesSincronizacao();
 
     if (mounted) {
       setState(() {
@@ -95,7 +109,8 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
     });
 
     final resultado = await _syncService!.sincronizarTudo(widget.repository);
-    final totalPendentes = await widget.repository.contarTotalPendentesSincronizacao();
+    final totalPendentes =
+        await widget.repository.contarTotalPendentesSincronizacao();
 
     if (mounted) {
       setState(() {
@@ -105,8 +120,264 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
         _conectado = resultado.sucesso;
       });
 
-      widget.onDadosAtualizados?.call();
+      widget.onDataChanged?.call();
     }
+  }
+
+  Future<void> _abrirHistoricoOperacoes() async {
+    String filtroTipo = 'TODAS'; // TODAS | ENTRADA | SAIDA
+    final operacoes =
+        await widget.repository.listarHistoricoOperacoes(limit: 120);
+    if (!mounted) return;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          final theme = Theme.of(ctx);
+          final cs = theme.colorScheme;
+          final filtradas = filtroTipo == 'TODAS'
+              ? operacoes
+              : operacoes
+                  .where((op) => op.transacao.tipo == filtroTipo)
+                  .toList();
+
+          return AlertDialog(
+            title: const Text('Histórico de Operações'),
+            content: SizedBox(
+              width: 520,
+              height: 440,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                        value: 'TODAS',
+                        label: Text('Todas (${operacoes.length})'),
+                      ),
+                      const ButtonSegment(
+                        value: 'ENTRADA',
+                        label: Text('Entradas'),
+                      ),
+                      const ButtonSegment(
+                        value: 'SAIDA',
+                        label: Text('Saídas'),
+                      ),
+                    ],
+                    selected: {filtroTipo},
+                    onSelectionChanged: (sel) =>
+                        setDlg(() => filtroTipo = sel.first),
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: filtradas.isEmpty
+                        ? Center(
+                            child: Text(
+                              'Nenhuma operação registrada ainda.',
+                              style: TextStyle(color: cs.onSurfaceVariant),
+                            ),
+                          )
+                        : ListView.separated(
+                            itemCount: filtradas.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 6),
+                            itemBuilder: (_, i) {
+                              final item = filtradas[i];
+                              final t = item.transacao;
+                              final ehEntrada = t.tipo == 'ENTRADA';
+                              final cor = ehEntrada ? Colors.green : cs.error;
+                              return Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 10),
+                                decoration: BoxDecoration(
+                                  color: cs.surfaceContainerHighest
+                                      .withValues(alpha: 0.45),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: theme.dividerColor),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      ehEntrada
+                                          ? Icons.arrow_upward_rounded
+                                          : Icons.arrow_downward_rounded,
+                                      size: 20,
+                                      color: cor,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            item.alunoNome,
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 13,
+                                              color: cs.onSurface,
+                                            ),
+                                          ),
+                                          Text(
+                                            '${t.motivo} • ${t.operador}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: cs.onSurfaceVariant,
+                                            ),
+                                          ),
+                                          Text(
+                                            _formatarDataHora(t.createdAt),
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: cs.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${ehEntrada ? '+' : '-'}${t.quantidade} T',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w900,
+                                        fontSize: 15,
+                                        color: cor,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Fechar'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _abrirGestaoArquivamento() async {
+    bool verArquivados = false;
+    List<AlunoModel> todos =
+        await widget.repository.listarAlunos(apenasAtivos: false);
+    if (!mounted) return;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          final cs = Theme.of(ctx).colorScheme;
+          final filtrados =
+              todos.where((a) => a.ativo != verArquivados).toList();
+
+          return AlertDialog(
+            title: const Text('Arquivar / Reativar Alunos'),
+            content: SizedBox(
+              width: 440,
+              height: 400,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                        value: false,
+                        label: Text(
+                          'Ativos (${todos.where((a) => a.ativo).length})',
+                        ),
+                      ),
+                      ButtonSegment(
+                        value: true,
+                        label: Text(
+                          'Arquivados (${todos.where((a) => !a.ativo).length})',
+                        ),
+                      ),
+                    ],
+                    selected: {verArquivados},
+                    onSelectionChanged: (sel) =>
+                        setDlg(() => verArquivados = sel.first),
+                  ),
+                  const SizedBox(height: 12),
+                  Expanded(
+                    child: filtrados.isEmpty
+                        ? Center(
+                            child: Text(
+                              verArquivados
+                                  ? 'Nenhum aluno arquivado.'
+                                  : 'Nenhum aluno ativo.',
+                              style: TextStyle(color: cs.onSurfaceVariant),
+                            ),
+                          )
+                        : ListView.separated(
+                            itemCount: filtrados.length,
+                            separatorBuilder: (_, _) =>
+                                const SizedBox(height: 6),
+                            itemBuilder: (_, i) {
+                              final aluno = filtrados[i];
+                              return ListTile(
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                  side: BorderSide(
+                                    color: Theme.of(ctx).dividerColor,
+                                  ),
+                                ),
+                                title: Text(
+                                  aluno.nome,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                subtitle: Text(
+                                  '${aluno.turma ?? "Sem turma"} • ${aluno.saldoTalentos} T',
+                                ),
+                                trailing: OutlinedButton(
+                                  onPressed: () async {
+                                    await widget.repository.definirAlunoAtivo(
+                                      aluno.uid,
+                                      !aluno.ativo,
+                                    );
+                                    final recarregados = await widget.repository
+                                        .listarAlunos(apenasAtivos: false);
+                                    widget.onDataChanged?.call();
+                                    if (ctx.mounted) {
+                                      setDlg(() => todos = recarregados);
+                                    }
+                                  },
+                                  child: Text(
+                                    aluno.ativo ? 'Arquivar' : 'Reativar',
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Fechar'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   String _formatarDataHora(String? iso) {
@@ -125,36 +396,27 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? AdventureTheme.darkSurface : AdventureTheme.surface;
-    final cardBg = isDark ? AdventureTheme.darkSurfaceVariant : Colors.white;
-    final textColor = isDark ? AdventureTheme.darkTextLight : AdventureTheme.textDark;
-    final borderColor = isDark ? AdventureTheme.darkOutline : AdventureTheme.woodBrown;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
 
     return Dialog(
-      backgroundColor: bgColor,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
-        side: BorderSide(color: borderColor, width: 2.5),
-      ),
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 580, maxHeight: 680),
+        constraints: const BoxConstraints(maxWidth: 600, maxHeight: 720),
         child: Padding(
-          padding: const EdgeInsets.all(20.0),
+          padding: const EdgeInsets.all(20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // Cabeçalho Estilo Stitch
+              // Cabeçalho
               Row(
                 children: [
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: AdventureTheme.goldCoin,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: AdventureTheme.goldDark, width: 2),
+                      color: cs.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    child: const Icon(Icons.cloud_sync_rounded, color: AdventureTheme.woodDark, size: 24),
+                    child: Icon(Icons.tune_rounded, color: cs.primary, size: 22),
                   ),
                   const SizedBox(width: 12),
                   Expanded(
@@ -162,38 +424,37 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Sincronização & Gestão',
-                          style: AdventureTheme.titleFredoka.copyWith(
-                            fontSize: 18,
-                            color: textColor,
+                          'Painel Administrativo',
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: cs.onSurface,
                           ),
                         ),
                         Text(
-                          'Google Cloud Firestore (Offline-First)',
-                          style: AdventureTheme.bodyNunito.copyWith(
-                            fontSize: 12,
-                            color: isDark ? AdventureTheme.darkTextMuted : AdventureTheme.textMuted,
+                          'Sincronização, aparência, Totem e segurança',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: cs.onSurfaceVariant,
                           ),
                         ),
                       ],
                     ),
                   ),
                   IconButton(
-                    icon: Icon(Icons.close, color: textColor),
+                    icon: Icon(Icons.close, color: cs.onSurfaceVariant),
                     onPressed: () => Navigator.pop(context),
                   ),
                 ],
               ),
               const SizedBox(height: 12),
-              Divider(color: borderColor.withValues(alpha: 0.3)),
-              const SizedBox(height: 8),
+              const Divider(),
+              const SizedBox(height: 12),
 
               Expanded(
                 child: SingleChildScrollView(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Cartões de Status (Firebase Nuvem + Pendentes SQLite)
+                      // 1. Status Firebase + Pendentes
                       Row(
                         children: [
                           Expanded(
@@ -202,13 +463,17 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
                               titulo: 'STATUS FIREBASE',
                               conteudo: _testandoConexao
                                   ? 'Verificando...'
-                                  : (!kIsWeb && defaultTargetPlatform == TargetPlatform.linux)
+                                  : (!kIsWeb &&
+                                          defaultTargetPlatform ==
+                                              TargetPlatform.linux)
                                       ? 'SQLite Local (Linux)'
-                                      : (_conectado ? 'Conectado (Nuvem)' : 'Cache Local Ativo'),
-                              cor: _conectado ? AdventureTheme.forestGreen : AdventureTheme.skyBlue,
-                              icone: _conectado ? Icons.cloud_done : Icons.cloud_queue,
-                              bgColor: cardBg,
-                              borderColor: borderColor,
+                                      : (_conectado
+                                          ? 'Conectado (Nuvem)'
+                                          : 'Cache Local Ativo'),
+                              cor: _conectado ? Colors.green : cs.primary,
+                              icone: _conectado
+                                  ? Icons.cloud_done_outlined
+                                  : Icons.cloud_queue_outlined,
                             ),
                           ),
                           const SizedBox(width: 12),
@@ -217,156 +482,326 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
                               context: context,
                               titulo: 'PENDENTES LOCAL',
                               conteudo: '$_pendentes registro(s)',
-                              cor: _pendentes > 0 ? AdventureTheme.goldCoin : AdventureTheme.forestGreen,
-                              icone: Icons.pending_actions,
-                              bgColor: cardBg,
-                              borderColor: borderColor,
+                              cor: _pendentes > 0 ? Colors.amber.shade700 : Colors.green,
+                              icone: Icons.pending_actions_outlined,
                             ),
                           ),
                         ],
                       ),
                       const SizedBox(height: 12),
 
-                      // Informações do Projeto Firebase
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                        decoration: BoxDecoration(
-                          color: cardBg,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: borderColor.withValues(alpha: 0.4)),
-                        ),
-                        child: Row(
+                      // Projeto Firebase + Botão sincronizar
+                      _sectionBox(
+                        context,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            const Icon(Icons.local_fire_department, size: 20, color: Colors.orange),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'Projeto: talentos-f34f3',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 13,
-                                      color: textColor,
-                                    ),
+                            Row(
+                              children: [
+                                Icon(Icons.cloud_sync_outlined,
+                                    size: 20, color: cs.primary),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Projeto: talentos-f34f3',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13,
+                                          color: cs.onSurface,
+                                        ),
+                                      ),
+                                      Text(
+                                        'Última sincronização: ${_formatarDataHora(_syncService?.ultimaSincronizacao)}',
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  Text(
-                                    'Última sincronização: ${_formatarDataHora(_syncService?.ultimaSincronizacao)}',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      color: isDark ? AdventureTheme.darkTextMuted : AdventureTheme.textMuted,
-                                    ),
-                                  ),
-                                ],
+                                ),
+                                IconButton(
+                                  tooltip: 'Verificar conexão',
+                                  icon: Icon(Icons.refresh,
+                                      size: 20, color: cs.onSurfaceVariant),
+                                  onPressed:
+                                      _testandoConexao ? null : _verificarConexao,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 12),
+                            FilledButton.icon(
+                              onPressed: (_sincronizando || _syncService == null)
+                                  ? null
+                                  : _executarSincronizacao,
+                              icon: _sincronizando
+                                  ? const SizedBox(
+                                      width: 16,
+                                      height: 16,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: Colors.white,
+                                      ),
+                                    )
+                                  : const Icon(Icons.sync_rounded, size: 18),
+                              label: Text(
+                                _sincronizando
+                                    ? 'Sincronizando com Firebase...'
+                                    : 'Sincronizar com Firebase',
                               ),
                             ),
-                            IconButton(
-                              tooltip: 'Verificar conexão',
-                              icon: Icon(Icons.refresh, size: 20, color: textColor),
-                              onPressed: _testandoConexao ? null : _verificarConexao,
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      const SizedBox(height: 16),
-
-                      // Botão Principal: Sincronizar Agora (AdventureButton 3D)
-                      AdventureButton(
-                        backgroundColor: AdventureTheme.goldCoin,
-                        borderColor: AdventureTheme.goldDark,
-                        shadowColor: AdventureTheme.woodDark,
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        onPressed: (_sincronizando || _syncService == null) ? null : _executarSincronizacao,
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            _sincronizando
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2, color: AdventureTheme.woodDark),
-                                  )
-                                : const Icon(Icons.sync, color: AdventureTheme.woodDark, size: 20),
-                            const SizedBox(width: 8),
-                            Text(
-                              _sincronizando ? 'SINCRONIZANDO COM FIREBASE...' : 'SINCRONIZAR COM FIREBASE',
-                              style: AdventureTheme.titleFredoka.copyWith(
-                                color: AdventureTheme.woodDark,
-                                fontSize: 14,
-                                letterSpacing: 0.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                      // Banner do Resultado da Sincronização
-                      if (_ultimoResultado != null) ...[
-                        const SizedBox(height: 14),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: _ultimoResultado!.sucesso
-                                ? AdventureTheme.forestGreen.withValues(alpha: 0.15)
-                                : AdventureTheme.errorCoral.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: _ultimoResultado!.sucesso
-                                  ? AdventureTheme.forestGreen
-                                  : AdventureTheme.errorCoral,
-                              width: 1.5,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Icon(
-                                _ultimoResultado!.sucesso ? Icons.check_circle : Icons.error_outline,
-                                color: _ultimoResultado!.sucesso
-                                    ? AdventureTheme.forestGreen
-                                    : AdventureTheme.errorCoral,
-                                size: 20,
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  _ultimoResultado!.mensagem,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13,
+                            if (_ultimoResultado != null) ...[
+                              const SizedBox(height: 10),
+                              Container(
+                                padding: const EdgeInsets.all(10),
+                                decoration: BoxDecoration(
+                                  color: (_ultimoResultado!.sucesso
+                                          ? Colors.green
+                                          : cs.error)
+                                      .withValues(alpha: 0.12),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
                                     color: _ultimoResultado!.sucesso
-                                        ? AdventureTheme.forestGreen
-                                        : AdventureTheme.errorCoral,
+                                        ? Colors.green
+                                        : cs.error,
                                   ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      _ultimoResultado!.sucesso
+                                          ? Icons.check_circle_outline
+                                          : Icons.error_outline,
+                                      color: _ultimoResultado!.sucesso
+                                          ? Colors.green
+                                          : cs.error,
+                                      size: 18,
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: Text(
+                                        _ultimoResultado!.mensagem,
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w600,
+                                          fontSize: 12,
+                                          color: _ultimoResultado!.sucesso
+                                              ? Colors.green
+                                              : cs.error,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
-                          ),
+                          ],
                         ),
-                      ],
+                      ),
+                      const SizedBox(height: 14),
 
-                      const SizedBox(height: 20),
-                      Divider(color: borderColor.withValues(alpha: 0.3)),
-                      const SizedBox(height: 10),
-
-                      // Seção de Segurança: Alterar PIN
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: cardBg,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: borderColor.withValues(alpha: 0.4)),
+                      // 2. Tema do Totem & Sons
+                      _sectionBox(
+                        context,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              children: [
+                                Icon(Icons.tv_rounded,
+                                    color: cs.primary, size: 20),
+                                const SizedBox(width: 8),
+                                Text(
+                                  'Tema do Totem & Sons',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: cs.onSurface,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            ValueListenableBuilder<TotemSkinId>(
+                              valueListenable: TotemSkinController.instance,
+                              builder: (context, currentSkin, _) {
+                                return Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: TotemSkinId.values.map((skin) {
+                                    return ChoiceChip(
+                                      avatar: Icon(skin.icon, size: 16),
+                                      label: Text(skin.label),
+                                      selected: skin == currentSkin,
+                                      onSelected: (_) =>
+                                          TotemSkinController.instance
+                                              .setSkin(skin),
+                                    );
+                                  }).toList(),
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              'Animação de Revelação do Totem',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            ValueListenableBuilder<SaldoAnimacaoVariant?>(
+                              valueListenable: TotemAnimationController.instance,
+                              builder: (context, currentVariant, _) {
+                                return Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: [
+                                    ChoiceChip(
+                                      avatar: const Icon(Icons.shuffle_rounded,
+                                          size: 16),
+                                      label: const Text('Aleatório'),
+                                      selected: currentVariant == null,
+                                      onSelected: (_) =>
+                                          TotemAnimationController.instance
+                                              .setVariant(null),
+                                    ),
+                                    ...SaldoAnimacaoVariant.values.map((v) {
+                                      return ChoiceChip(
+                                        avatar: Icon(v.icon, size: 16),
+                                        label: Text(v.label),
+                                        selected: v == currentVariant,
+                                        onSelected: (_) =>
+                                            TotemAnimationController.instance
+                                                .setVariant(v),
+                                      );
+                                    }),
+                                  ],
+                                );
+                              },
+                            ),
+                            const SizedBox(height: 6),
+                            ValueListenableBuilder<bool>(
+                              valueListenable:
+                                  SoundService.instance.isMutedNotifier,
+                              builder: (context, isMuted, _) {
+                                return SwitchListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text(
+                                    'Mutar sons do Totem',
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: cs.onSurface,
+                                    ),
+                                  ),
+                                  value: isMuted,
+                                  onChanged: (val) =>
+                                      SoundService.instance.setMuted(val),
+                                );
+                              },
+                            ),
+                          ],
                         ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // 3. Aparência da Área do Professor (Claro/Escuro + Cor de Destaque)
+                      _sectionBox(
+                        context,
+                        child: ValueListenableBuilder<AppThemeConfig>(
+                          valueListenable: ThemeController.instance,
+                          builder: (context, cfg, _) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Icon(Icons.palette_outlined,
+                                        color: cs.primary, size: 20),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      'Aparência da Área do Professor',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                        color: cs.onSurface,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 10),
+                                SegmentedButton<bool>(
+                                  showSelectedIcon: false,
+                                  segments: const [
+                                    ButtonSegment<bool>(
+                                      value: false,
+                                      icon: Icon(Icons.light_mode_outlined,
+                                          size: 16),
+                                      label: Text('Claro'),
+                                    ),
+                                    ButtonSegment<bool>(
+                                      value: true,
+                                      icon: Icon(Icons.dark_mode_outlined,
+                                          size: 16),
+                                      label: Text('Escuro'),
+                                    ),
+                                  ],
+                                  selected: {cfg.isDark},
+                                  onSelectionChanged: (sel) =>
+                                      ThemeController.instance
+                                          .setDarkMode(sel.first),
+                                ),
+                                const SizedBox(height: 12),
+                                Text(
+                                  'Cor de destaque',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  children: AppAccentColor.values.map((acc) {
+                                    final selected = cfg.accent == acc;
+                                    return ChoiceChip(
+                                      avatar: CircleAvatar(
+                                        radius: 7,
+                                        backgroundColor: acc.color,
+                                      ),
+                                      label: Text(acc.label),
+                                      selected: selected,
+                                      onSelected: (_) =>
+                                          ThemeController.instance
+                                              .setAccent(acc),
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // 4. Segurança: Alterar PIN
+                      _sectionBox(
+                        context,
                         child: Row(
                           children: [
                             Container(
                               padding: const EdgeInsets.all(8),
                               decoration: BoxDecoration(
-                                color: AdventureTheme.goldCoin.withValues(alpha: 0.2),
+                                color: cs.primary.withValues(alpha: 0.12),
                                 borderRadius: BorderRadius.circular(10),
                               ),
-                              child: const Icon(Icons.pin, color: AdventureTheme.goldDark, size: 20),
+                              child: Icon(Icons.pin_outlined,
+                                  color: cs.primary, size: 20),
                             ),
                             const SizedBox(width: 12),
                             Expanded(
@@ -375,50 +810,136 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
                                 children: [
                                   Text(
                                     'PIN do Professor / Admin',
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: textColor),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                      color: cs.onSurface,
+                                    ),
                                   ),
                                   Text(
                                     'Altere a senha numérica de 4 dígitos',
-                                    style: TextStyle(fontSize: 11, color: isDark ? AdventureTheme.darkTextMuted : AdventureTheme.textMuted),
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: cs.onSurfaceVariant,
+                                    ),
                                   ),
                                 ],
                               ),
                             ),
-                            AdventureButton(
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              backgroundColor: cardBg,
-                              borderColor: borderColor,
-                              shadowColor: isDark ? Colors.black45 : AdventureTheme.woodDark,
-                              borderRadius: 12,
-                              onPressed: () => PinAuthDialog.abrirAlteracaoDePin(context),
-                              child: Text(
-                                'Alterar PIN',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                  color: textColor,
-                                ),
-                              ),
+                            OutlinedButton(
+                              onPressed: () =>
+                                  PinAuthDialog.abrirAlteracaoDePin(context),
+                              child: const Text('Alterar PIN'),
                             ),
                           ],
                         ),
                       ),
-
                       const SizedBox(height: 14),
 
-                      // Seção do Modo Sandbox (Demonstração / Testes)
+                      // 4.4 Histórico de Operações (auditoria do Admin)
+                      _sectionBox(
+                        context,
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: cs.primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(Icons.receipt_long_outlined,
+                                  color: cs.primary, size: 20),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Histórico de Operações',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                      color: cs.onSurface,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Consulte entradas, saídas, compras e ajustes realizados',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            OutlinedButton(
+                              onPressed: _abrirHistoricoOperacoes,
+                              child: const Text('Ver Histórico'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // 4.5 Arquivar / Reativar Alunos (exclusivo do Admin)
+                      _sectionBox(
+                        context,
+                        child: Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(8),
+                              decoration: BoxDecoration(
+                                color: cs.primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Icon(Icons.archive_outlined,
+                                  color: cs.primary, size: 20),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Arquivar / Reativar Alunos',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13,
+                                      color: cs.onSurface,
+                                    ),
+                                  ),
+                                  Text(
+                                    'Oculte ou recupere cadastros preservando o saldo e histórico',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            OutlinedButton(
+                              onPressed: _abrirGestaoArquivamento,
+                              child: const Text('Gerenciar'),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // 5. Modo Sandbox
                       Container(
                         padding: const EdgeInsets.all(14),
                         decoration: BoxDecoration(
                           color: widget.repository.isSandboxMode
-                              ? Colors.orange.withValues(alpha: 0.15)
-                              : cardBg,
-                          borderRadius: BorderRadius.circular(16),
+                              ? Colors.orange.withValues(alpha: 0.12)
+                              : cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(14),
                           border: Border.all(
                             color: widget.repository.isSandboxMode
                                 ? Colors.orange
-                                : borderColor.withValues(alpha: 0.4),
-                            width: widget.repository.isSandboxMode ? 2 : 1,
+                                : theme.dividerColor,
                           ),
                         ),
                         child: Column(
@@ -426,12 +947,17 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
                           children: [
                             Row(
                               children: [
-                                const Icon(Icons.science, color: Colors.orange, size: 22),
+                                const Icon(Icons.science_outlined,
+                                    color: Colors.orange, size: 20),
                                 const SizedBox(width: 8),
                                 Expanded(
                                   child: Text(
                                     'Modo Demonstração (Sandbox)',
-                                    style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: textColor),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 14,
+                                      color: cs.onSurface,
+                                    ),
                                   ),
                                 ),
                                 Switch(
@@ -441,46 +967,36 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
                                     setState(() {
                                       widget.repository.setSandboxMode(val);
                                     });
-                                    widget.onDadosAtualizados?.call();
+                                    widget.onDataChanged?.call();
                                   },
                                 ),
                               ],
                             ),
                             Text(
-                              'Executa o app em memória isolada sem salvar alterações no banco de dados da nuvem.',
+                              'Executa o app em memória isolada sem salvar alterações no banco de dados.',
                               style: TextStyle(
                                 fontSize: 12,
-                                color: isDark ? AdventureTheme.darkTextMuted : AdventureTheme.textMuted,
+                                color: cs.onSurfaceVariant,
                               ),
                             ),
                             if (widget.repository.isSandboxMode) ...[
-                              const SizedBox(height: 12),
-                              AdventureButton(
-                                backgroundColor: Colors.orange.shade800,
-                                borderColor: Colors.orange.shade900,
-                                shadowColor: Colors.brown.shade900,
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              const SizedBox(height: 10),
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: Colors.orange.shade800,
+                                ),
                                 onPressed: () {
                                   widget.repository.gerarDadosDemonstracao();
-                                  widget.onDadosAtualizados?.call();
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(
-                                      content: Text('5 crianças e 6 produtos fictícios carregados no Sandbox!'),
-                                      backgroundColor: Colors.orange,
-                                    ),
+                                  widget.onDataChanged?.call();
+                                  AppFeedback.show(
+                                    context,
+                                    '5 crianças e 6 produtos fictícios carregados no Sandbox!',
+                                    backgroundColor: Colors.orange,
+                                    groupKey: 'sandbox_demo',
                                   );
                                 },
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: const [
-                                    Icon(Icons.auto_awesome, size: 16, color: Colors.white),
-                                    SizedBox(width: 6),
-                                    Text(
-                                      'Gerar Dados de Demonstração',
-                                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
-                                    ),
-                                  ],
-                                ),
+                                icon: const Icon(Icons.auto_awesome, size: 16),
+                                label: const Text('Gerar Dados de Demonstração'),
                               ),
                             ],
                           ],
@@ -497,22 +1013,35 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
     );
   }
 
+  Widget _sectionBox(BuildContext context, {required Widget child}) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: theme.dividerColor),
+      ),
+      child: child,
+    );
+  }
+
   Widget _buildStatusCard({
     required BuildContext context,
     required String titulo,
     required String conteudo,
     required Color cor,
     required IconData icone,
-    required Color bgColor,
-    required Color borderColor,
   }) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: bgColor,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: borderColor.withValues(alpha: 0.4)),
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: theme.dividerColor),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -520,13 +1049,16 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                titulo,
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  letterSpacing: 1.0,
-                  color: isDark ? AdventureTheme.darkTextMuted : AdventureTheme.textMuted,
+              Flexible(
+                child: Text(
+                  titulo,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.8,
+                    color: cs.onSurfaceVariant,
+                  ),
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               Icon(icone, color: cor, size: 18),
@@ -537,7 +1069,7 @@ class _AdminPainelDialogState extends State<AdminPainelDialog> {
             conteudo,
             style: TextStyle(
               fontSize: 13,
-              fontWeight: FontWeight.bold,
+              fontWeight: FontWeight.w700,
               color: cor,
             ),
           ),

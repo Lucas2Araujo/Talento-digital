@@ -1,21 +1,25 @@
 import 'package:flutter/material.dart';
 import '../database/models.dart';
 import '../database/talentos_repository.dart';
+import '../services/app_feedback.dart';
 import '../services/image_helper_service.dart';
 import '../services/nfc_usb_listener.dart';
 import '../services/pin_security_service.dart';
-import '../theme/adventure_theme.dart';
-import '../theme/app_themes.dart';
 import '../widgets/aluno_detalhes_modal.dart';
 import '../widgets/nova_tag_dialog.dart';
 import '../widgets/pin_auth_dialog.dart';
-import 'admin_painel_dialog.dart';
-import 'feirinha_pdv_screen.dart';
 
 class AlunosScreen extends StatefulWidget {
   final TalentosRepository repository;
+  final String? tagPendente;
+  final bool embedded;
 
-  const AlunosScreen({super.key, required this.repository});
+  const AlunosScreen({
+    super.key,
+    required this.repository,
+    this.tagPendente,
+    this.embedded = false,
+  });
 
   @override
   State<AlunosScreen> createState() => _AlunosScreenState();
@@ -37,6 +41,14 @@ class _AlunosScreenState extends State<AlunosScreen> {
 
     _nfcListener = NfcUsbListener(onTagScanned: _tratarLeituraTag);
     _nfcListener.start();
+
+    if (widget.tagPendente != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _tratarLeituraTag(widget.tagPendente!);
+        }
+      });
+    }
   }
 
   @override
@@ -58,7 +70,8 @@ class _AlunosScreenState extends State<AlunosScreen> {
           _loading = false;
         });
       }
-    } catch (_) {
+    } catch (e) {
+      debugPrint('AlunosScreen erro ao carregar alunos: $e');
       if (mounted) setState(() => _loading = false);
     }
   }
@@ -72,56 +85,73 @@ class _AlunosScreenState extends State<AlunosScreen> {
       _carregarAlunos();
     }
 
-    final buscaResult = await widget.repository.buscarAlunoPorTag(uid);
-    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    try {
+      final buscaResult = await widget.repository.buscarAlunoPorTag(uid);
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
 
-    if (buscaResult is BuscaTagResultEncontradoAtivo) {
-      AlunoDetalhesModal.show(
-        context,
-        aluno: buscaResult.aluno,
-        repository: widget.repository,
-        onDataChanged: _carregarAlunos,
-      );
-    } else if (buscaResult is BuscaTagResultEncontradoExtraviado) {
-      _exibirModalTagExtraviada(buscaResult.antigoDono, buscaResult.tagLida);
-    } else {
-      NovaTagDialog.show(
-        context,
-        uid: uid,
-        repository: widget.repository,
-        onSuccess: (alunoCriadoOuVinculado) {
-          _carregarAlunos();
-          AlunoDetalhesModal.show(
-            context,
-            aluno: alunoCriadoOuVinculado,
-            repository: widget.repository,
-            onDataChanged: _carregarAlunos,
-          );
-        },
-      );
+      if (buscaResult is BuscaTagResultEncontradoAtivo) {
+        AlunoDetalhesModal.show(
+          context,
+          aluno: buscaResult.aluno,
+          repository: widget.repository,
+          onDataChanged: _carregarAlunos,
+        );
+      } else if (buscaResult is BuscaTagResultEncontradoExtraviado) {
+        _exibirModalTagExtraviada(buscaResult.antigoDono, buscaResult.tagLida);
+      } else {
+        NovaTagDialog.show(
+          context,
+          uid: uid,
+          repository: widget.repository,
+          onSuccess: (alunoCriadoOuVinculado) {
+            _carregarAlunos();
+            AlunoDetalhesModal.show(
+              context,
+              aluno: alunoCriadoOuVinculado,
+              repository: widget.repository,
+              onDataChanged: _carregarAlunos,
+            );
+          },
+        );
+      }
+    } catch (e) {
+      debugPrint('AlunosScreen erro ao processar tag $uid: $e');
+      if (mounted) {
+        AppFeedback.show(
+          context,
+          'Erro ao consultar cartão no banco de dados: $e',
+          backgroundColor: Theme.of(context).colorScheme.error,
+        );
+      }
     }
   }
 
+  Future<bool> _garantirSessaoProfessor(String subtitulo) async {
+    if (PinSecurityService.isModoProfessorAtivo.value) return true;
+    final autorizado = await PinAuthDialog.solicitarPin(
+      context,
+      titulo: 'Autorização do Professor',
+      subtitulo: subtitulo,
+    );
+    if (autorizado) {
+      PinSecurityService.isModoProfessorAtivo.value = true;
+    }
+    return autorizado;
+  }
+
   Future<void> _exibirModalTagExtraviada(
-      AlunoModel antigoDono, String tagLida) async {
+    AlunoModel antigoDono,
+    String tagLida,
+  ) async {
+    final cs = Theme.of(context).colorScheme;
     await showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: AdventureTheme.woodBrown, width: 2.5),
-        ),
-        backgroundColor: AdventureTheme.surface,
-        title: Row(
-          children: const [
-            Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 28),
+        title: const Row(
+          children: [
+            Icon(Icons.warning_amber_rounded, color: Colors.orange, size: 26),
             SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                'Cartão Antigo / Extraviado',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-            ),
+            Expanded(child: Text('Cartão Antigo / Extraviado')),
           ],
         ),
         content: Column(
@@ -129,29 +159,31 @@ class _AlunosScreenState extends State<AlunosScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Opa! Este cartão pertencia a ${antigoDono.nome} e foi substituído anteriormente.',
-              style: const TextStyle(fontSize: 15),
+              'Este cartão pertencia a ${antigoDono.nome} e foi substituído anteriormente.',
+              style: TextStyle(color: cs.onSurface),
             ),
             const SizedBox(height: 12),
             Container(
+              width: double.infinity,
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: Colors.amber.shade50,
+                color: cs.surfaceContainerHighest,
                 borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: Colors.amber.shade300),
+                border: Border.all(color: Theme.of(context).dividerColor),
               ),
               child: Text(
-                'Tag NFC: $tagLida\nDono anterior: ${antigoDono.nome} (${antigoDono.turma ?? "Sem turma"})',
+                'UID: $tagLida\nDono anterior: ${antigoDono.nome} (${antigoDono.turma ?? "Sem turma"})',
                 style: TextStyle(
-                    fontSize: 13,
-                    fontFamily: 'monospace',
-                    color: Colors.amber.shade900),
+                  fontSize: 12,
+                  fontFamily: 'monospace',
+                  color: cs.onSurface,
+                ),
               ),
             ),
             const SizedBox(height: 12),
             const Text(
               'O que deseja fazer?',
-              style: TextStyle(fontWeight: FontWeight.bold),
+              style: TextStyle(fontWeight: FontWeight.w700),
             ),
           ],
         ),
@@ -160,57 +192,45 @@ class _AlunosScreenState extends State<AlunosScreen> {
             onPressed: () => Navigator.of(ctx).pop(),
             child: const Text('Cancelar'),
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AdventureTheme.forestGreen,
-              foregroundColor: Colors.white,
-            ),
+          OutlinedButton(
             onPressed: () async {
               Navigator.of(ctx).pop();
-              final autorizado = await PinAuthDialog.solicitarPin(
-                context,
-                titulo: 'Autorização do Professor',
-                subtitulo: 'Digite o PIN para reativar cartão para ${antigoDono.nome}',
+              final ok = await _garantirSessaoProfessor(
+                'Digite o PIN para vincular este cartão a outro aluno',
               );
-              if (autorizado) {
+              if (ok && mounted) {
+                NovaTagDialog.show(
+                  context,
+                  uid: tagLida,
+                  repository: widget.repository,
+                  onSuccess: (_) => _carregarAlunos(),
+                );
+              }
+            },
+            child: const Text('Vincular a outro aluno'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.of(ctx).pop();
+              final ok = await _garantirSessaoProfessor(
+                'Digite o PIN para reativar cartão para ${antigoDono.nome}',
+              );
+              if (ok) {
                 await widget.repository.reativarTagAntiga(
                   alunoUid: antigoDono.uid,
                   tagUid: tagLida,
                 );
                 _carregarAlunos();
                 if (mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                          'Cartão $tagLida reativado com sucesso para ${antigoDono.nome}!'),
-                      backgroundColor: AdventureTheme.forestGreen,
-                    ),
+                  AppFeedback.show(
+                    context,
+                    'Cartão $tagLida reativado para ${antigoDono.nome}!',
+                    backgroundColor: Colors.green,
                   );
                 }
               }
             },
             child: Text('Reativar para ${antigoDono.nome}'),
-          ),
-          OutlinedButton(
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              final autorizado = await PinAuthDialog.solicitarPin(
-                context,
-                titulo: 'Autorização do Professor',
-                subtitulo: 'Digite o PIN para vincular este cartão a outro aluno',
-              );
-              if (autorizado && mounted) {
-                NovaTagDialog.show(
-                  context,
-                  uid: tagLida,
-                  repository: widget.repository,
-                  onSuccess: (aluno) {
-                    _carregarAlunos();
-                  },
-                );
-              }
-            },
-            child: const Text('Vincular a outro aluno'),
           ),
         ],
       ),
@@ -222,609 +242,394 @@ class _AlunosScreenState extends State<AlunosScreen> {
     final turmaCtrl = TextEditingController();
     String avatarSorteado = ImageHelperService.sortearAvatar();
 
-    await showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDlg) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-            side: const BorderSide(color: AdventureTheme.woodBrown, width: 2.5),
-          ),
-          backgroundColor: AdventureTheme.surface,
-          title: Text('Novo Explorador', style: AdventureTheme.titleFredoka.copyWith(fontSize: 18)),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              GestureDetector(
-                onTap: () => setDlg(() => avatarSorteado = ImageHelperService.sortearAvatar()),
+    try {
+      await showDialog(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDlg) {
+            final cs = Theme.of(ctx).colorScheme;
+            return AlertDialog(
+              title: const Text('Novo Aluno'),
+              content: SingleChildScrollView(
                 child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    ImageHelperService.buildAvatarWidget(
-                      avatarId: avatarSorteado,
-                      nome: nomeCtrl.text,
-                      size: 72,
+                    GestureDetector(
+                      onTap: () => setDlg(
+                        () => avatarSorteado = ImageHelperService.sortearAvatar(),
+                      ),
+                      child: Column(
+                        children: [
+                          ImageHelperService.buildAvatarWidget(
+                            avatarId: avatarSorteado,
+                            nome: nomeCtrl.text,
+                            size: 68,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Toque para trocar o avatar',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 4),
-                    const Text('Toque para trocar animal', style: TextStyle(fontSize: 11, color: AdventureTheme.woodBrown)),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: nomeCtrl,
+                      autofocus: true,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Nome Completo *',
+                        prefixIcon: Icon(Icons.person_outline),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: turmaCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Turma (ex: Primários, Juvenis)',
+                        prefixIcon: Icon(Icons.class_outlined),
+                      ),
+                    ),
                   ],
                 ),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: nomeCtrl,
-                autofocus: true,
-                decoration: InputDecoration(
-                  labelText: 'Nome Completo',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Cancelar'),
                 ),
-              ),
-              const SizedBox(height: 10),
-              TextField(
-                controller: turmaCtrl,
-                decoration: InputDecoration(
-                  labelText: 'Turma (ex: Primários, Juvenis)',
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                FilledButton(
+                  onPressed: () async {
+                    final nome = nomeCtrl.text.trim();
+                    if (nome.isEmpty) return;
+                    final manualUid =
+                        'MANUAL_${DateTime.now().millisecondsSinceEpoch}';
+                    try {
+                      await widget.repository.cadastrarAluno(
+                        AlunoModel(
+                          uid: manualUid,
+                          tagAtualUid: manualUid,
+                          nome: nome,
+                          turma: turmaCtrl.text.trim().isEmpty
+                              ? null
+                              : turmaCtrl.text.trim(),
+                          avatarId: avatarSorteado,
+                          updatedAt: DateTime.now().toIso8601String(),
+                        ),
+                      );
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      await _carregarAlunos();
+                    } catch (e) {
+                      debugPrint('Erro ao cadastrar aluno manual: $e');
+                      if (mounted) {
+                        AppFeedback.show(
+                          context,
+                          'Erro ao cadastrar aluno: $e',
+                          backgroundColor: cs.error,
+                        );
+                      }
+                    }
+                  },
+                  child: const Text('Cadastrar'),
                 ),
-              ),
-            ],
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancelar', style: TextStyle(color: AdventureTheme.woodDark)),
-            ),
-            AdventureButton(
-              onPressed: () async {
-                final nome = nomeCtrl.text.trim();
-                if (nome.isEmpty) return;
-                Navigator.pop(ctx);
-                final manualUid = 'MANUAL_${DateTime.now().millisecondsSinceEpoch}';
-                await widget.repository.cadastrarAluno(
-                  AlunoModel(
-                    uid: manualUid,
-                    tagAtualUid: manualUid,
-                    nome: nome,
-                    turma: turmaCtrl.text.trim().isEmpty ? null : turmaCtrl.text.trim(),
-                    avatarId: avatarSorteado,
-                    updatedAt: DateTime.now().toIso8601String(),
-                  ),
-                );
-                _carregarAlunos();
-              },
-              child: const Text('Cadastrar', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-            ),
-          ],
+              ],
+            );
+          },
         ),
-      ),
-    );
+      );
+    } finally {
+      nomeCtrl.dispose();
+      turmaCtrl.dispose();
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final turmas = _alunos.map((a) => a.turma).where((t) => t != null && t.isNotEmpty).toSet().toList();
+    final turmas = _alunos
+        .map((a) => a.turma)
+        .where((t) => t != null && t.isNotEmpty)
+        .toSet()
+        .toList();
     final alunosFiltrados = _turmaFiltro == null
         ? _alunos
         : _alunos.where((a) => a.turma == _turmaFiltro).toList();
 
     final theme = Theme.of(context);
-    final colorScheme = theme.colorScheme;
+    final cs = theme.colorScheme;
+
+    final content = SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Barra de busca + Novo Aluno (responsiva, sem banner redundante de NFC)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isNarrow = constraints.maxWidth < 700;
+              final searchField = TextField(
+                controller: _searchController,
+                onChanged: (val) {
+                  _filtro = val;
+                  _carregarAlunos();
+                },
+                decoration: InputDecoration(
+                  hintText: 'Buscar aluno pelo nome...',
+                  prefixIcon: const Icon(Icons.search),
+                  suffixIcon: _filtro.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(Icons.clear, size: 18),
+                          onPressed: () {
+                            _searchController.clear();
+                            _filtro = '';
+                            _carregarAlunos();
+                          },
+                        )
+                      : null,
+                ),
+              );
+
+              final actions = Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (widget.repository.isSandboxMode)
+                    OutlinedButton.icon(
+                      onPressed: () => _nfcListener.simulateScan('DEMO_1'),
+                      icon: const Icon(Icons.sensors, size: 16),
+                      label: const Text('Simular'),
+                    ),
+                  FilledButton.icon(
+                    onPressed: _cadastrarAlunoManual,
+                    icon: const Icon(Icons.person_add_outlined, size: 18),
+                    label: const Text('Novo Aluno'),
+                  ),
+                ],
+              );
+
+              if (isNarrow) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    searchField,
+                    const SizedBox(height: 10),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: actions,
+                    ),
+                  ],
+                );
+              }
+
+              return Row(
+                children: [
+                  Expanded(child: searchField),
+                  const SizedBox(width: 12),
+                  actions,
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+
+          // Chips de Turmas
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: Text('Todos (${_alunos.length})'),
+                  selected: _turmaFiltro == null,
+                  onSelected: (_) => setState(() => _turmaFiltro = null),
+                ),
+                const SizedBox(width: 6),
+                for (final t in turmas)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(t!),
+                      selected: _turmaFiltro == t,
+                      onSelected: (_) => setState(() => _turmaFiltro = t),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Grid de Alunos
+          if (_loading)
+            const Center(
+              child: Padding(
+                padding: EdgeInsets.all(32),
+                child: CircularProgressIndicator(),
+              ),
+            )
+          else if (alunosFiltrados.isEmpty)
+            Container(
+              padding: const EdgeInsets.all(32),
+              decoration: BoxDecoration(
+                color: cs.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: theme.dividerColor),
+              ),
+              child: Column(
+                children: [
+                  Icon(Icons.groups_outlined,
+                      size: 48, color: cs.onSurfaceVariant),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Nenhum aluno encontrado',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 15,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Clique em "Novo Aluno" ou aproxime um cartão NFC para começar.',
+                    style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
+            )
+          else
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 250,
+                mainAxisExtent: 248,
+                crossAxisSpacing: 14,
+                mainAxisSpacing: 14,
+              ),
+              itemCount: alunosFiltrados.length,
+              itemBuilder: (ctx, i) {
+                final a = alunosFiltrados[i];
+                final semCartao = (a.tagAtualUid ?? a.uid).startsWith('MANUAL_');
+
+                return Card(
+                  margin: EdgeInsets.zero,
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () {
+                      AlunoDetalhesModal.show(
+                        context,
+                        aluno: a,
+                        repository: widget.repository,
+                        onDataChanged: _carregarAlunos,
+                      );
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          ImageHelperService.buildAvatarWidget(
+                            fotoBase64: a.fotoBase64,
+                            avatarId: a.avatarId,
+                            avatarConfig: a.avatarConfig,
+                            nome: a.nome,
+                            size: 76,
+                          ),
+                          Column(
+                            children: [
+                              Text(
+                                a.nome,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 17,
+                                  color: cs.onSurface,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  if (a.turma != null && a.turma!.isNotEmpty)
+                                    Text(
+                                      a.turma!,
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  if (semCartao)
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: Colors.amber.withValues(alpha: 0.16),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        'Sem cartão',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: Colors.amber.shade800,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 8),
+                            decoration: BoxDecoration(
+                              color: cs.primary.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.stars_rounded,
+                                    color: cs.primary, size: 19),
+                                const SizedBox(width: 6),
+                                Text(
+                                  '${a.saldoTalentos} T',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w900,
+                                    fontSize: 18,
+                                    color: cs.primary,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+
+    if (widget.embedded) {
+      return content;
+    }
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      body: SafeArea(
-        child: Column(
-          children: [
-            // Banner Sandbox
-            if (widget.repository.isSandboxMode)
-              Container(
-                width: double.infinity,
-                color: Colors.orange.shade800,
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 16),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: const [
-                    Icon(Icons.science, color: Colors.white, size: 18),
-                    SizedBox(width: 8),
-                    Text(
-                      'MODO DEMONSTRAÇÃO / TESTES ATIVO (Dados em memória)',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
-                    ),
-                  ],
-                ),
-              ),
-
-            // 1. Header Unificado
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                color: colorScheme.surface,
-                border: Border(bottom: BorderSide(color: theme.dividerColor, width: 1)),
-              ),
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 12,
-                runSpacing: 8,
-                children: [
-                  // Logo + Título
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 42,
-                        height: 42,
-                        decoration: BoxDecoration(
-                          color: AdventureTheme.goldCoin,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: AdventureTheme.goldDark, width: 2),
-                          boxShadow: const [
-                            BoxShadow(color: AdventureTheme.woodDark, offset: Offset(0, 2), blurRadius: 0),
-                          ],
-                        ),
-                        child: const Icon(Icons.monetization_on, color: AdventureTheme.woodDark, size: 26),
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Talento Digital', style: AdventureTheme.titleFredoka.copyWith(fontSize: 18)),
-                          const Text('Aventureiros & Exploradores', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AdventureTheme.woodBrown)),
-                        ],
-                      ),
-                    ],
-                  ),
-
-                  // Chave Central Estilo Pílula
-                  Container(
-                    padding: const EdgeInsets.all(4),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEFE3C3),
-                      borderRadius: BorderRadius.circular(30),
-                      border: Border.all(color: AdventureTheme.woodBrown, width: 1.8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: AdventureTheme.forestGreen,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: AdventureTheme.forestGreenDark, width: 1),
-                          ),
-                          child: Row(
-                            children: const [
-                              Icon(Icons.groups, size: 16, color: Colors.white),
-                              SizedBox(width: 4),
-                              Text('Exploradores', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
-                            ],
-                          ),
-                        ),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(20),
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => FeirinhaPdvScreen(repository: widget.repository),
-                              ),
-                            ).then((_) => _carregarAlunos());
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                            child: Row(
-                              children: const [
-                                Icon(Icons.storefront, size: 16, color: AdventureTheme.woodDark),
-                                SizedBox(width: 4),
-                                Text('Vitrine Feirinha', style: TextStyle(color: AdventureTheme.woodDark, fontSize: 12, fontWeight: FontWeight.bold)),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  // Modo Professor / Admin e Botão Painel
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ValueListenableBuilder<bool>(
-                        valueListenable: PinSecurityService.isModoProfessorAtivo,
-                        builder: (context, isProfessor, _) {
-                          return AdventureButton(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            backgroundColor: isProfessor ? AdventureTheme.forestGreen : Colors.white,
-                            borderColor: isProfessor ? AdventureTheme.forestGreenDark : AdventureTheme.woodBrown,
-                            shadowColor: AdventureTheme.woodDark,
-                            borderRadius: 20,
-                            onPressed: () async {
-                              if (isProfessor) {
-                                PinSecurityService.isModoProfessorAtivo.value = false;
-                              } else {
-                                final autorizado = await PinAuthDialog.solicitarPin(
-                                  context,
-                                  titulo: 'Acesso do Professor',
-                                  subtitulo: 'Digite o PIN para liberar edições',
-                                );
-                                if (autorizado) PinSecurityService.isModoProfessorAtivo.value = true;
-                              }
-                            },
-                            child: Row(
-                              children: [
-                                Icon(
-                                  isProfessor ? Icons.lock_open_rounded : Icons.lock_rounded,
-                                  size: 16,
-                                  color: isProfessor ? Colors.white : AdventureTheme.woodDark,
-                                ),
-                                const SizedBox(width: 6),
-                                Text(
-                                  isProfessor ? 'Professor' : 'Consulta',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: isProfessor ? Colors.white : AdventureTheme.woodDark,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                      const SizedBox(width: 8),
-                      IconButton(
-                        tooltip: 'Painel Admin',
-                        icon: const Icon(Icons.settings, color: AdventureTheme.woodDark),
-                        onPressed: () {
-                          AdminPainelDialog.show(
-                            context,
-                            repository: widget.repository,
-                            onDadosAtualizados: _carregarAlunos,
-                          );
-                        },
-                      ),
-                      // Seletor de Tema (Explorador / Oceano / Berry / Escuro)
-                      ValueListenableBuilder<AppThemeId>(
-                        valueListenable: ThemeController.instance,
-                        builder: (context, currentTheme, _) {
-                          return PopupMenuButton<AppThemeId>(
-                            tooltip: 'Tema: ${currentTheme.label}',
-                            icon: Icon(Icons.palette_rounded, color: colorScheme.primary),
-                            onSelected: (id) => ThemeController.instance.setTheme(id),
-                            itemBuilder: (context) => AppThemeId.values
-                                .map(
-                                  (t) => PopupMenuItem<AppThemeId>(
-                                    value: t,
-                                    child: Row(
-                                      children: [
-                                        Icon(
-                                          t.icon,
-                                          size: 18,
-                                          color: t == currentTheme
-                                              ? colorScheme.primary
-                                              : null,
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          t.label,
-                                          style: TextStyle(
-                                            fontWeight: t == currentTheme
-                                                ? FontWeight.bold
-                                                : FontWeight.normal,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                )
-                                .toList(),
-                          );
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-
-            // Corpo Scrollável
-            Expanded(
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // 2. Hero Banner ("Cartão Mágico NFC")
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [AdventureTheme.forestGreen, AdventureTheme.skyBlue],
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                        ),
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: AdventureTheme.woodBrown, width: 3),
-                        boxShadow: const [
-                          BoxShadow(color: AdventureTheme.woodDark, offset: Offset(0, 6), blurRadius: 0),
-                        ],
-                      ),
-                      child: Row(
-                        children: [
-                          // Disco Pulsante NFC
-                          Container(
-                            width: 64,
-                            height: 64,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              shape: BoxShape.circle,
-                              border: Border.all(color: AdventureTheme.goldCoin, width: 3.5),
-                              boxShadow: const [
-                                BoxShadow(color: Colors.black26, blurRadius: 8),
-                              ],
-                            ),
-                            child: const Icon(Icons.contactless, color: AdventureTheme.forestGreenDark, size: 34),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const Text(
-                                  'Aproxime seu Cartão Mágico NFC!',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 16,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                const Text(
-                                  'Encoste no leitor para abrir seu crachá e ver seus talentos.',
-                                  style: TextStyle(color: Colors.white70, fontSize: 12),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (widget.repository.isSandboxMode)
-                            AdventureButton(
-                              backgroundColor: AdventureTheme.goldCoin,
-                              borderColor: AdventureTheme.goldDark,
-                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                              onPressed: () => _nfcListener.simulateScan('DEMO_1'),
-                              child: const Text('Simular Toque', style: TextStyle(color: AdventureTheme.woodDark, fontSize: 12, fontWeight: FontWeight.bold)),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 3. Barra de Pesquisa e Filtros por Turma
-                    Row(
-                      children: [
-                        Expanded(
-                          child: TextField(
-                            controller: _searchController,
-                            onChanged: (val) {
-                              _filtro = val;
-                              _carregarAlunos();
-                            },
-                            decoration: InputDecoration(
-                              hintText: 'Buscar explorador pelo nome...',
-                              prefixIcon: const Icon(Icons.search, color: AdventureTheme.woodBrown),
-                              filled: true,
-                              fillColor: Colors.white,
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(30),
-                                borderSide: const BorderSide(color: AdventureTheme.woodBrown, width: 2),
-                              ),
-                              enabledBorder: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(30),
-                                borderSide: const BorderSide(color: AdventureTheme.woodBrown, width: 1.8),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Chips de Turmas
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          ChoiceChip(
-                            label: Text('Todos (${_alunos.length})'),
-                            selected: _turmaFiltro == null,
-                            selectedColor: AdventureTheme.woodBrown,
-                            labelStyle: TextStyle(
-                              color: _turmaFiltro == null ? Colors.white : AdventureTheme.woodDark,
-                              fontWeight: FontWeight.bold,
-                            ),
-                            onSelected: (_) => setState(() => _turmaFiltro = null),
-                          ),
-                          const SizedBox(width: 6),
-                          for (final t in turmas)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                label: Text(t!),
-                                selected: _turmaFiltro == t,
-                                selectedColor: AdventureTheme.skyBlue,
-                                labelStyle: TextStyle(
-                                  color: _turmaFiltro == t ? Colors.white : AdventureTheme.woodDark,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                                onSelected: (_) => setState(() => _turmaFiltro = t),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-
-                    // 4. Grid de Crachás de Explorador
-                    if (_loading)
-                      const Center(child: Padding(padding: EdgeInsets.all(32), child: CircularProgressIndicator(color: AdventureTheme.forestGreen)))
-                    else
-                      GridView.builder(
-                        shrinkWrap: true,
-                        physics: const NeverScrollableScrollPhysics(),
-                        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                          maxCrossAxisExtent: 220,
-                          mainAxisExtent: 240,
-                          crossAxisSpacing: 14,
-                          mainAxisSpacing: 14,
-                        ),
-                        itemCount: alunosFiltrados.length + 1, // +1 para o card tracejado de novo aluno
-                        itemBuilder: (ctx, i) {
-                          if (i == alunosFiltrados.length) {
-                            // Card Tracejado Novo Explorador
-                            return GestureDetector(
-                              onTap: _cadastrarAlunoManual,
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.5),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: AdventureTheme.woodBrown, width: 2, style: BorderStyle.solid),
-                                ),
-                                child: Column(
-                                  mainAxisAlignment: MainAxisAlignment.center,
-                                  children: const [
-                                    Icon(Icons.add_circle_outline, size: 40, color: AdventureTheme.forestGreen),
-                                    SizedBox(height: 8),
-                                    Text('Novo Explorador', style: TextStyle(fontWeight: FontWeight.bold, color: AdventureTheme.woodDark)),
-                                  ],
-                                ),
-                              ),
-                            );
-                          }
-
-                          final a = alunosFiltrados[i];
-                          final nivel = (a.saldoTalentos ~/ 20) + 1;
-
-                          return AdventureCard(
-                            onTap: () {
-                              AlunoDetalhesModal.show(
-                                context,
-                                aluno: a,
-                                repository: widget.repository,
-                                onDataChanged: _carregarAlunos,
-                              );
-                            },
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                // Avatar com badge de nível
-                                Stack(
-                                  alignment: Alignment.bottomRight,
-                                  children: [
-                                    ImageHelperService.buildAvatarWidget(
-                                      fotoBase64: a.fotoBase64,
-                                      avatarId: a.avatarId,
-                                      nome: a.nome,
-                                      size: 72,
-                                      borderWidth: 3.5,
-                                      borderColor: AdventureTheme.goldCoin,
-                                    ),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: AdventureTheme.goldCoin,
-                                        borderRadius: BorderRadius.circular(12),
-                                        border: Border.all(color: AdventureTheme.woodBrown, width: 1.5),
-                                      ),
-                                      child: Text(
-                                        'Lvl $nivel',
-                                        style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: AdventureTheme.woodDark),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                // Nome
-                                Text(
-                                  a.nome,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                  style: AdventureTheme.titleFredoka.copyWith(fontSize: 15),
-                                ),
-                                // Badge Turma
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: AdventureTheme.skyBlue.withValues(alpha: 0.15),
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(color: AdventureTheme.skyBlueDark.withValues(alpha: 0.3)),
-                                  ),
-                                  child: Text(
-                                    a.turma ?? 'Sem turma',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: AdventureTheme.skyBlueDark),
-                                  ),
-                                ),
-                                // Pílula Dourada de Talentos
-                                Container(
-                                  width: double.infinity,
-                                  padding: const EdgeInsets.symmetric(vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFFFFF9E6),
-                                    borderRadius: BorderRadius.circular(14),
-                                    border: Border.all(color: AdventureTheme.goldCoin, width: 1.5),
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      const Icon(Icons.monetization_on, color: AdventureTheme.goldDark, size: 16),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        '${a.saldoTalentos} Talentos',
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w900,
-                                          fontSize: 12,
-                                          color: AdventureTheme.woodDark,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      ),
-                  ],
-                ),
-              ),
-            ),
-
-            // Footer de Status Marrom
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              color: AdventureTheme.woodBrown,
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: const [
-                      Icon(Icons.nfc, size: 16, color: Colors.white70),
-                      SizedBox(width: 6),
-                      Text('Leitor NFC Ativo • 13.56 MHz', style: TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.bold)),
-                    ],
-                  ),
-                  Text(
-                    'Total: ${_alunos.fold<int>(0, (acc, a) => acc + a.saldoTalentos)} 🪙 em circulação',
-                    style: const TextStyle(color: AdventureTheme.goldCoin, fontSize: 11, fontWeight: FontWeight.w900),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
+      appBar: AppBar(title: const Text('Alunos')),
+      body: SafeArea(child: content),
     );
   }
 }
