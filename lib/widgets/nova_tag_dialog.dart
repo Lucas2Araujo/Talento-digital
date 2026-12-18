@@ -162,7 +162,7 @@ class _NovaTagDialogState extends State<NovaTagDialog> {
         ],
       ),
       content: SizedBox(
-        width: 420,
+        width: (MediaQuery.sizeOf(context).width * 0.9).clamp(280.0, 420.0),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,

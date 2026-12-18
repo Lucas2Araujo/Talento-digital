@@ -2,13 +2,18 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// As 5 variações cartunescas de exibição de saldo no Modo Totem.
+/// As 10 variações cartunescas de exibição de saldo no Modo Totem.
 enum SaldoAnimacaoVariant {
   cofreTremulo('1. Cofre Trêmulo', 'Será que abre?', Icons.lock_clock_rounded),
   gangorraAbsurda('2. Gangorra Absurda', 'Pesa uma tonelada!', Icons.balance_rounded),
   lupaDetetive('3. Lupa de Detetive', 'Olha o tamanho!', Icons.search_rounded),
   estilingueCartunesco('4. Estilingue', 'Puxa... e solta!', Icons.bolt_rounded),
-  marteladaComica('5. Carimbo Cômico', 'TÁ NA MÃO!', Icons.gavel_rounded);
+  marteladaComica('5. Carimbo Cômico', 'TÁ NA MÃO!', Icons.gavel_rounded),
+  capsulaGacha('6. Cápsula Surpresa', 'Girando a cápsula...', Icons.catching_pokemon_rounded),
+  cartaLendaria('7. Carta Lendária', 'Virando a carta!', Icons.style_rounded),
+  pinhataEstrelas('8. Pinhata Estelar', 'Bate que estoura!', Icons.celebration_rounded),
+  roletaTalentos('9. Roleta Mágica', 'Rodando a roleta!', Icons.casino_rounded),
+  presenteMagico('10. Presente Mágico', 'O que tem dentro?', Icons.card_giftcard_rounded);
 
   final String label;
   final String subtitulo;

@@ -4,6 +4,7 @@ import '../database/models.dart';
 import '../database/talentos_repository.dart';
 import '../services/image_helper_service.dart';
 import '../services/nfc_usb_listener.dart';
+import '../services/performance_service.dart';
 import '../services/sound_service.dart';
 import 'aluno_detalhes_modal.dart';
 
@@ -84,7 +85,11 @@ class _PdvCheckoutDialogState extends State<PdvCheckoutDialog>
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
-    )..repeat();
+    );
+    if (!PerformanceService.instance.isLowEndMode.value &&
+        widget.alunoPreSelecionado == null) {
+      _pulseController.repeat();
+    }
 
     _nfcListener = NfcUsbListener(onTagScanned: _tratarTagLida);
     _nfcListener.start();
@@ -96,6 +101,7 @@ class _PdvCheckoutDialogState extends State<PdvCheckoutDialog>
 
   @override
   void dispose() {
+    _pulseController.stop();
     _nfcListener.stop();
     _timerAutoRetorno?.cancel();
     _pulseController.dispose();

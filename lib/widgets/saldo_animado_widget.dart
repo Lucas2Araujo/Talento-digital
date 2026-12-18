@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import '../services/performance_service.dart';
 import '../theme/totem_skins/totem_animation.dart';
 
 /// Widget modular e reutilizável para exibir o saldo de Talentos com
@@ -54,6 +55,16 @@ class _SaldoAnimadoWidgetState extends State<SaldoAnimadoWidget>
         return 0.48;
       case SaldoAnimacaoVariant.marteladaComica:
         return 0.48;
+      case SaldoAnimacaoVariant.capsulaGacha:
+        return 0.60;
+      case SaldoAnimacaoVariant.cartaLendaria:
+        return 0.55;
+      case SaldoAnimacaoVariant.pinhataEstrelas:
+        return 0.62;
+      case SaldoAnimacaoVariant.roletaTalentos:
+        return 0.68;
+      case SaldoAnimacaoVariant.presenteMagico:
+        return 0.58;
     }
   }
 
@@ -480,6 +491,293 @@ class _SaldoAnimadoWidgetState extends State<SaldoAnimadoWidget>
             ),
           ],
         );
+
+      case SaldoAnimacaoVariant.capsulaGacha:
+        // 6. Cápsula Surpresa (Gachapon)
+        if (!posClimax) {
+          final pIn = (t / 0.25).clamp(0.0, 1.0);
+          final dropY = -64.0 * (1.0 - Curves.bounceOut.transform(pIn));
+          final shakeP = ((t - 0.25) / 0.35).clamp(0.0, 1.0);
+          final rot = math.sin(shakeP * math.pi * 8) * (0.10 + 0.16 * shakeP);
+          final scale = 1.0 + 0.12 * shakeP;
+          return Transform.translate(
+            offset: Offset(0, dropY),
+            child: Transform.rotate(
+              angle: rot,
+              child: Transform.scale(
+                scale: scale,
+                child: SizedBox(
+                  width: 98,
+                  height: 98,
+                  child: CustomPaint(
+                    painter: _CapsulaGachaPainter(
+                      color: cor,
+                      openProgress: 0.0,
+                      glow: shakeP,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+        final eCap = Curves.elasticOut.transform(pPos);
+        final shellFade = (1.0 - pPos * 1.4).clamp(0.0, 1.0);
+        return Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _SunburstPainter(
+                  progress: pPos,
+                  color: cor,
+                  rayCount:
+                      PerformanceService.instance.isLowEndMode.value ? 8 : 14,
+                ),
+              ),
+            ),
+            if (shellFade > 0.02)
+              Opacity(
+                opacity: shellFade,
+                child: SizedBox(
+                  width: 98,
+                  height: 98,
+                  child: CustomPaint(
+                    painter: _CapsulaGachaPainter(
+                      color: cor,
+                      openProgress: pPos,
+                      glow: 1.0,
+                    ),
+                  ),
+                ),
+              ),
+            Transform.scale(
+              scale: (0.45 + 0.55 * eCap).clamp(0.2, 1.4),
+              child: _buildSaldoPill(valor, cor, destaque: true),
+            ),
+          ],
+        );
+
+      case SaldoAnimacaoVariant.cartaLendaria:
+        // 7. Carta Lendária (Flip 3D)
+        if (!posClimax) {
+          final pSpin = Curves.easeInCubic.transform((t / 0.55).clamp(0.0, 1.0));
+          final angle = pSpin * math.pi * 2.5; // termina em 90 deg (borda)
+          final m = Matrix4.identity()
+            ..setEntry(3, 2, 0.002)
+            ..rotateY(angle);
+          return Transform(
+            alignment: Alignment.center,
+            transform: m,
+            child: Container(
+              width: 96,
+              height: 122,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    const Color(0xFFFDE047),
+                    cor,
+                  ],
+                ),
+                borderRadius: BorderRadius.circular(16),
+                border: Border.all(color: Colors.white, width: 3),
+              ),
+              alignment: Alignment.center,
+              child: const Text(
+                '?',
+                style: TextStyle(
+                  fontSize: 48,
+                  fontWeight: FontWeight.w900,
+                  color: Colors.white,
+                ),
+              ),
+            ),
+          );
+        }
+        final flipIn = Curves.easeOutBack.transform(pPos);
+        final angleReveal = (1.0 - flipIn) * (math.pi / 2);
+        final mReveal = Matrix4.identity()
+          ..setEntry(3, 2, 0.002)
+          ..rotateY(angleReveal);
+        return Transform(
+          alignment: Alignment.center,
+          transform: mReveal,
+          child: Container(
+            padding: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(color: const Color(0xFFFACC15), width: 2.5),
+            ),
+            child: _buildSaldoPill(valor, cor, destaque: true),
+          ),
+        );
+
+      case SaldoAnimacaoVariant.pinhataEstrelas:
+        // 8. Pinhata Estelar
+        if (!posClimax) {
+          final p = (t / 0.62).clamp(0.0, 1.0);
+          final hitPulse = math.sin(p * math.pi * 3).abs();
+          final swing = math.sin(p * math.pi * 6) * 0.22;
+          final sx = 1.0 + 0.18 * hitPulse;
+          final sy = 1.0 - 0.14 * hitPulse;
+          return Transform.rotate(
+            angle: swing,
+            child: Transform(
+              alignment: Alignment.center,
+              transform: Matrix4.diagonal3Values(sx, sy, 1.0),
+              child: SizedBox(
+                width: 108,
+                height: 108,
+                child: CustomPaint(
+                  painter: _PinhataPainter(color: cor, hitPulse: hitPulse),
+                ),
+              ),
+            ),
+          );
+        }
+        final ePin = Curves.elasticOut.transform(pPos);
+        return Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              child: CustomPaint(
+                painter: _SunburstPainter(
+                  progress: pPos,
+                  color: const Color(0xFFF59E0B),
+                  rayCount:
+                      PerformanceService.instance.isLowEndMode.value ? 8 : 12,
+                ),
+              ),
+            ),
+            Transform.scale(
+              scale: (0.5 + 0.5 * ePin).clamp(0.2, 1.4),
+              child: _buildSaldoPill(valor, cor, destaque: true),
+            ),
+          ],
+        );
+
+      case SaldoAnimacaoVariant.roletaTalentos:
+        // 9. Roleta Mágica (Odômetro vertical)
+        if (!posClimax) {
+          final p = Curves.easeOutQuart.transform((t / 0.68).clamp(0.0, 1.0));
+          final offsetY = ((1.0 - p) * 260) % 44.0 - 22.0;
+          return Container(
+            width: 190,
+            height: 84,
+            decoration: BoxDecoration(
+              color: cor.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: cor, width: 2.5),
+            ),
+            clipBehavior: Clip.hardEdge,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                OverflowBox(
+                  maxHeight: 160,
+                  child: Transform.translate(
+                    offset: Offset(0, offsetY),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '${valor + 3} T',
+                          style: widget.balanceStyle.copyWith(
+                            fontSize: 30,
+                            height: 1.0,
+                            color: cor.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '$valor T',
+                          style: widget.balanceStyle.copyWith(
+                            fontSize: 42,
+                            height: 1.0,
+                            color: cor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 6,
+                  child: Icon(Icons.play_arrow_rounded, color: cor, size: 22),
+                ),
+                Positioned(
+                  right: 6,
+                  child: Transform.rotate(
+                    angle: math.pi,
+                    child: Icon(Icons.play_arrow_rounded, color: cor, size: 22),
+                  ),
+                ),
+              ],
+            ),
+          );
+        }
+        final eRol = Curves.elasticOut.transform(pPos);
+        return Transform.scale(
+          scale: (0.82 + 0.18 * eRol).clamp(0.5, 1.3),
+          child: _buildSaldoPill(valor, cor, destaque: true),
+        );
+
+      case SaldoAnimacaoVariant.presenteMagico:
+        // 10. Presente Mágico
+        if (!posClimax) {
+          final p = (t / 0.58).clamp(0.0, 1.0);
+          final hop = -math.sin(p * math.pi * 3).abs() * 18.0;
+          final swell = 1.0 + 0.14 * Curves.easeIn.transform(p);
+          return Transform.translate(
+            offset: Offset(0, hop),
+            child: Transform.scale(
+              scale: swell,
+              child: SizedBox(
+                width: 98,
+                height: 98,
+                child: CustomPaint(
+                  painter: _PresenteMagicoPainter(
+                    color: cor,
+                    lidLift: 0.0,
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+        final ePres = Curves.elasticOut.transform(pPos);
+        final boxFade = (1.0 - pPos * 1.5).clamp(0.0, 1.0);
+        return Stack(
+          alignment: Alignment.center,
+          clipBehavior: Clip.none,
+          children: [
+            if (boxFade > 0.02)
+              Opacity(
+                opacity: boxFade,
+                child: SizedBox(
+                  width: 98,
+                  height: 98,
+                  child: CustomPaint(
+                    painter: _PresenteMagicoPainter(
+                      color: cor,
+                      lidLift: pPos,
+                    ),
+                  ),
+                ),
+              ),
+            Transform.translate(
+              offset: Offset(0, -10.0 * (1.0 - ePres)),
+              child: Transform.scale(
+                scale: (0.45 + 0.55 * ePres).clamp(0.2, 1.4),
+                child: _buildSaldoPill(valor, cor, destaque: true),
+              ),
+            ),
+          ],
+        );
     }
   }
 
@@ -517,9 +815,10 @@ class _TalentoParticlesPainter extends CustomPainter {
     if (opacity <= 0.02) return;
 
     final center = Offset(size.width / 2, size.height / 2);
-    const count = 12;
+    final count = PerformanceService.instance.isLowEndMode.value ? 6 : 12;
     final maxRadius = math.min(size.width, size.height) * 0.62;
     final ease = Curves.easeOutCubic.transform(progress);
+    final paint = Paint();
 
     for (int i = 0; i < count; i++) {
       final angle = (i * (2 * math.pi / count)) - (math.pi / 2);
@@ -531,9 +830,8 @@ class _TalentoParticlesPainter extends CustomPainter {
       );
 
       final isGold = i.isEven;
-      final paint = Paint()
-        ..color = (isGold ? const Color(0xFFF59E0B) : accentColor)
-            .withValues(alpha: opacity * 0.9);
+      paint.color = (isGold ? const Color(0xFFF59E0B) : accentColor)
+          .withValues(alpha: opacity * 0.9);
 
       if (isGold) {
         canvas.drawCircle(pos, 5.5 * (1.0 - progress * 0.35), paint);
@@ -701,4 +999,193 @@ class _MarteladaShadowPainter extends CustomPainter {
   bool shouldRepaint(covariant _MarteladaShadowPainter oldDelegate) =>
       oldDelegate.closeness != closeness ||
       oldDelegate.impactFlash != impactFlash;
+}
+
+class _CapsulaGachaPainter extends CustomPainter {
+  final Color color;
+  final double openProgress;
+  final double glow;
+
+  const _CapsulaGachaPainter({
+    required this.color,
+    required this.openProgress,
+    required this.glow,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final r = size.width * 0.40;
+    final split = openProgress * 26.0;
+
+    if (glow > 0.05) {
+      canvas.drawCircle(
+        Offset(cx, cy),
+        r + 8 * glow,
+        Paint()..color = color.withValues(alpha: 0.18 * glow),
+      );
+    }
+
+    canvas.save();
+    canvas.translate(0, -split);
+    canvas.rotate(-openProgress * 0.45);
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(cx, cy), radius: r),
+      math.pi,
+      math.pi,
+      true,
+      Paint()..color = color,
+    );
+    canvas.restore();
+
+    canvas.save();
+    canvas.translate(0, split);
+    canvas.drawArc(
+      Rect.fromCircle(center: Offset(cx, cy), radius: r),
+      0,
+      math.pi,
+      true,
+      Paint()..color = Colors.white,
+    );
+    canvas.restore();
+
+    if (openProgress < 0.15) {
+      final stroke = Paint()
+        ..color = const Color(0xFF0F172A)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3;
+      canvas.drawCircle(Offset(cx, cy), r, stroke);
+      canvas.drawLine(Offset(cx - r, cy), Offset(cx + r, cy), stroke);
+      canvas.drawCircle(Offset(cx, cy), r * 0.24, Paint()..color = Colors.white);
+      canvas.drawCircle(Offset(cx, cy), r * 0.24, stroke);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CapsulaGachaPainter oldDelegate) =>
+      oldDelegate.openProgress != openProgress ||
+      oldDelegate.glow != glow ||
+      oldDelegate.color != color;
+}
+
+class _SunburstPainter extends CustomPainter {
+  final double progress;
+  final Color color;
+  final int rayCount;
+
+  const _SunburstPainter({
+    required this.progress,
+    required this.color,
+    required this.rayCount,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final opacity = (1.0 - progress).clamp(0.0, 1.0) * 0.35;
+    if (opacity <= 0.02) return;
+    final center = Offset(size.width / 2, size.height / 2);
+    final maxR = math.min(size.width, size.height) * (0.45 + 0.35 * progress);
+    final paint = Paint()
+      ..color = color.withValues(alpha: opacity)
+      ..strokeWidth = 4
+      ..strokeCap = StrokeCap.round;
+
+    for (int i = 0; i < rayCount; i++) {
+      final a = i * (2 * math.pi / rayCount) + progress * 0.5;
+      canvas.drawLine(
+        center + Offset(math.cos(a) * 18, math.sin(a) * 18),
+        center + Offset(math.cos(a) * maxR, math.sin(a) * maxR),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SunburstPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.color != color ||
+      oldDelegate.rayCount != rayCount;
+}
+
+class _PinhataPainter extends CustomPainter {
+  final Color color;
+  final double hitPulse;
+
+  const _PinhataPainter({required this.color, required this.hitPulse});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+    final outer = size.width * 0.42;
+    final inner = size.width * 0.19;
+    final path = Path();
+    for (int i = 0; i < 10; i++) {
+      final rad = (i * 36 - 90) * math.pi / 180;
+      final dist = i.isEven ? outer : inner;
+      final x = cx + dist * math.cos(rad);
+      final y = cy + dist * math.sin(rad);
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    path.close();
+    canvas.drawPath(path, Paint()..color = color);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = const Color(0xFF0F172A)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _PinhataPainter oldDelegate) =>
+      oldDelegate.hitPulse != hitPulse || oldDelegate.color != color;
+}
+
+class _PresenteMagicoPainter extends CustomPainter {
+  final Color color;
+  final double lidLift;
+
+  const _PresenteMagicoPainter({required this.color, required this.lidLift});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final boxRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(w * 0.16, h * 0.36, w * 0.68, h * 0.50),
+      const Radius.circular(10),
+    );
+    canvas.drawRRect(boxRect, Paint()..color = color);
+    canvas.drawRect(
+      Rect.fromLTWH(w * 0.44, h * 0.36, w * 0.12, h * 0.50),
+      Paint()..color = const Color(0xFFFACC15),
+    );
+
+    canvas.save();
+    canvas.translate(0, -lidLift * 32);
+    canvas.rotate(lidLift * 0.35);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(w * 0.12, h * 0.24, w * 0.76, h * 0.16),
+        const Radius.circular(8),
+      ),
+      Paint()..color = color,
+    );
+    canvas.drawRect(
+      Rect.fromLTWH(w * 0.44, h * 0.24, w * 0.12, h * 0.16),
+      Paint()..color = const Color(0xFFFACC15),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _PresenteMagicoPainter oldDelegate) =>
+      oldDelegate.lidLift != lidLift || oldDelegate.color != color;
 }

@@ -5,6 +5,7 @@ import '../database/models.dart';
 import '../database/talentos_repository.dart';
 import '../services/image_helper_service.dart';
 import '../services/nfc_usb_listener.dart';
+import '../services/performance_service.dart';
 import '../services/pin_security_service.dart';
 import '../services/sound_service.dart';
 import '../theme/app_themes.dart';
@@ -29,9 +30,10 @@ class TotemScreen extends StatefulWidget {
 }
 
 class _TotemScreenState extends State<TotemScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late final NfcUsbListener _nfcListener;
   late final AnimationController _idlePulseController;
+  late final AnimationController _revelacaoProgressController;
 
   _TotemState _state = _TotemState.espera;
   AlunoModel? _alunoAtual;
@@ -46,7 +48,6 @@ class _TotemScreenState extends State<TotemScreen>
   // 1,4s de animação + 4,0s de leitura limpa = 5,4s total
   static const Duration _animacaoDuracao = Duration(milliseconds: 1400);
   static const int _revelacaoTotalMs = 5400;
-  int _revelacaoRestanteMs = _revelacaoTotalMs;
   int _scanGeneration = 0;
 
   late TotemSkin _activeSkin;
@@ -60,10 +61,33 @@ class _TotemScreenState extends State<TotemScreen>
     _idlePulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2200),
-    )..repeat();
+    );
+    _revelacaoProgressController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: _revelacaoTotalMs),
+    );
+
+    PerformanceService.instance.isLowEndMode.addListener(_syncIdleAnimation);
+    _syncIdleAnimation();
 
     _nfcListener = NfcUsbListener(onTagScanned: _onTagScanned);
     _nfcListener.start();
+  }
+
+  void _syncIdleAnimation() {
+    if (!mounted) return;
+    final shouldAnimate = _state == _TotemState.espera &&
+        !PerformanceService.instance.isLowEndMode.value &&
+        (ModalRoute.of(context)?.isCurrent ?? true);
+    if (shouldAnimate) {
+      if (!_idlePulseController.isAnimating) {
+        _idlePulseController.repeat();
+      }
+    } else {
+      if (_idlePulseController.isAnimating) {
+        _idlePulseController.stop();
+      }
+    }
   }
 
   void _onSkinConfigChanged() {
@@ -76,10 +100,12 @@ class _TotemScreenState extends State<TotemScreen>
 
   @override
   void dispose() {
+    PerformanceService.instance.isLowEndMode.removeListener(_syncIdleAnimation);
     TotemSkinController.instance.removeListener(_onSkinConfigChanged);
     _nfcListener.stop();
     _cancelTimers();
     _idlePulseController.dispose();
+    _revelacaoProgressController.dispose();
     super.dispose();
   }
 
@@ -140,9 +166,11 @@ class _TotemScreenState extends State<TotemScreen>
           _activeSkin = TotemSkinController.instance.resolveSkin();
           _state = _TotemState.tagAntiga;
         });
+        _syncIdleAnimation();
         _revelacaoTimer = Timer(const Duration(seconds: 4), () {
           if (mounted && scanId == _scanGeneration) {
             setState(() => _state = _TotemState.espera);
+            _syncIdleAnimation();
           }
         });
       } else {
@@ -151,12 +179,14 @@ class _TotemScreenState extends State<TotemScreen>
           _tagNaoCadastrada = uid;
           _state = _TotemState.naoEncontrado;
         });
+        _syncIdleAnimation();
         _revelacaoTimer = Timer(const Duration(seconds: 20), () {
           if (mounted && scanId == _scanGeneration) {
             setState(() {
               _tagNaoCadastrada = null;
               _state = _TotemState.espera;
             });
+            _syncIdleAnimation();
           }
         });
       }
@@ -167,12 +197,14 @@ class _TotemScreenState extends State<TotemScreen>
           _tagNaoCadastrada = uid;
           _state = _TotemState.naoEncontrado;
         });
+        _syncIdleAnimation();
         _revelacaoTimer = Timer(const Duration(seconds: 20), () {
           if (mounted && scanId == _scanGeneration) {
             setState(() {
               _tagNaoCadastrada = null;
               _state = _TotemState.espera;
             });
+            _syncIdleAnimation();
           }
         });
       }
@@ -188,25 +220,19 @@ class _TotemScreenState extends State<TotemScreen>
       _saldoAnteriorAtual = saldoAnterior;
       _activeVariant = variant;
       _state = _TotemState.revelacao;
-      _revelacaoRestanteMs = _revelacaoTotalMs;
     });
+    _syncIdleAnimation();
 
-    const tick = Duration(milliseconds: 100);
-    _revelacaoTimer = Timer.periodic(tick, (timer) {
-      if (!mounted || scanId != _scanGeneration) {
-        timer.cancel();
-        return;
-      }
+    _revelacaoProgressController.forward(from: 0.0);
+    _revelacaoTimer = Timer(const Duration(milliseconds: _revelacaoTotalMs), () {
+      if (!mounted || scanId != _scanGeneration) return;
       setState(() {
-        _revelacaoRestanteMs -= 100;
-        if (_revelacaoRestanteMs <= 0) {
-          timer.cancel();
-          _state = _TotemState.espera;
-          _alunoAtual = null;
-          _saldoAnteriorAtual = null;
-          _activeSkin = TotemSkinController.instance.resolveSkin();
-        }
+        _state = _TotemState.espera;
+        _alunoAtual = null;
+        _saldoAnteriorAtual = null;
+        _activeSkin = TotemSkinController.instance.resolveSkin();
       });
+      _syncIdleAnimation();
     });
   }
 
@@ -219,6 +245,7 @@ class _TotemScreenState extends State<TotemScreen>
     if (!autorizado || !mounted) return;
 
     _cancelTimers();
+    _idlePulseController.stop();
     PinSecurityService.isModoProfessorAtivo.value = true;
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -237,6 +264,7 @@ class _TotemScreenState extends State<TotemScreen>
         _tagNaoCadastrada = null;
         _activeSkin = TotemSkinController.instance.resolveSkin();
       });
+      _syncIdleAnimation();
     }
   }
 
@@ -295,18 +323,26 @@ class _TotemScreenState extends State<TotemScreen>
   }
 
   Widget _buildBody(BuildContext context, TotemSkin skin) {
+    final screenSize = MediaQuery.sizeOf(context);
+    final compact = screenSize.height < 640 || screenSize.width < 520;
+    final framePadding = compact
+        ? const EdgeInsets.symmetric(horizontal: 22, vertical: 24)
+        : const EdgeInsets.symmetric(horizontal: 36, vertical: 40);
+
     switch (_state) {
       case _TotemState.espera:
+        final pulseBoxSize = compact ? 128.0 : 164.0;
+        final iconCircleSize = compact ? 76.0 : 92.0;
         return skin.buildFrame(
           context: context,
-          padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 40),
+          padding: framePadding,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               RepaintBoundary(
                 child: SizedBox(
-                  width: 164,
-                  height: 164,
+                  width: pulseBoxSize,
+                  height: pulseBoxSize,
                   child: AnimatedBuilder(
                     animation: _idlePulseController,
                     builder: (_, _) {
@@ -315,11 +351,13 @@ class _TotemScreenState extends State<TotemScreen>
                       return Stack(
                         alignment: Alignment.center,
                         children: [
-                          _buildPulseRing(t1, skin.accentColor),
-                          _buildPulseRing(t2, skin.accentColor),
+                          if (!PerformanceService.instance.isLowEndMode.value) ...[
+                            _buildPulseRing(t1, skin.accentColor),
+                            _buildPulseRing(t2, skin.accentColor),
+                          ],
                           Container(
-                            width: 92,
-                            height: 92,
+                            width: iconCircleSize,
+                            height: iconCircleSize,
                             decoration: BoxDecoration(
                               color: skin.accentColor.withValues(alpha: 0.14),
                               shape: BoxShape.circle,
@@ -330,7 +368,7 @@ class _TotemScreenState extends State<TotemScreen>
                             ),
                             child: Icon(
                               Icons.contactless_rounded,
-                              size: 52,
+                              size: compact ? 42 : 52,
                               color: skin.accentColor,
                             ),
                           ),
@@ -340,16 +378,18 @@ class _TotemScreenState extends State<TotemScreen>
                   ),
                 ),
               ),
-              const SizedBox(height: 20),
+              SizedBox(height: compact ? 14 : 20),
               Text(
                 'TOTEM DE TALENTOS',
                 style: skin.labelStyle(context),
                 textAlign: TextAlign.center,
               ),
-              const SizedBox(height: 12),
+              SizedBox(height: compact ? 8 : 12),
               Text(
                 'Aproxime seu cartão para ver seus Talentos',
-                style: skin.nameStyle(context).copyWith(fontSize: 28),
+                style: skin.nameStyle(context).copyWith(
+                      fontSize: compact ? 22 : 28,
+                    ),
                 textAlign: TextAlign.center,
               ),
             ],
@@ -439,13 +479,13 @@ class _TotemScreenState extends State<TotemScreen>
         final aluno = _alunoAtual!;
         final corCracha =
             AppThemes.resolveCrachaColor(aluno.corCracha) ?? skin.accentColor;
-        final progressTempo =
-            (_revelacaoRestanteMs / _revelacaoTotalMs).clamp(0.0, 1.0);
         final currentScanId = _scanGeneration;
 
         return skin.buildFrame(
           context: context,
-          padding: const EdgeInsets.symmetric(horizontal: 36, vertical: 34),
+          padding: compact
+              ? const EdgeInsets.symmetric(horizontal: 22, vertical: 22)
+              : const EdgeInsets.symmetric(horizontal: 36, vertical: 34),
           highlightColor: corCracha,
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -455,18 +495,23 @@ class _TotemScreenState extends State<TotemScreen>
                 avatarId: aluno.avatarId,
                 avatarConfig: aluno.avatarConfig,
                 nome: aluno.nome,
-                size: 120,
+                size: compact ? 88 : 120,
                 borderWidth: 3.5,
                 borderColor: corCracha,
                 randomSeed: currentScanId,
               ),
-              const SizedBox(height: 16),
-              Text(
-                'Olá, ${aluno.nome}!',
-                style: skin.nameStyle(context),
-                textAlign: TextAlign.center,
+              SizedBox(height: compact ? 10 : 16),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  'Olá, ${aluno.nome}!',
+                  style: skin.nameStyle(context).copyWith(
+                        fontSize: compact ? 26 : null,
+                      ),
+                  textAlign: TextAlign.center,
+                ),
               ),
-              const SizedBox(height: 18),
+              SizedBox(height: compact ? 12 : 18),
 
               // Widget modular das 5 variações cartunescas de saldo
               SaldoAnimadoWidget(
@@ -475,7 +520,9 @@ class _TotemScreenState extends State<TotemScreen>
                 saldoAnterior: _saldoAnteriorAtual,
                 variante: _activeVariant,
                 accentColor: corCracha,
-                balanceStyle: skin.balanceStyle(context),
+                balanceStyle: skin.balanceStyle(context).copyWith(
+                      fontSize: compact ? 58 : null,
+                    ),
                 labelStyle: skin.labelStyle(context),
                 duration: _animacaoDuracao,
                 onClimax: () {
@@ -488,13 +535,19 @@ class _TotemScreenState extends State<TotemScreen>
               ),
 
               const SizedBox(height: 20),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: LinearProgressIndicator(
-                  value: progressTempo,
-                  minHeight: 8,
-                  color: corCracha,
-                  backgroundColor: skin.borderColor.withValues(alpha: 0.25),
+              RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _revelacaoProgressController,
+                  builder: (_, _) => ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: LinearProgressIndicator(
+                      value: (1.0 - _revelacaoProgressController.value)
+                          .clamp(0.0, 1.0),
+                      minHeight: 8,
+                      color: corCracha,
+                      backgroundColor: skin.borderColor.withValues(alpha: 0.25),
+                    ),
+                  ),
                 ),
               ),
             ],

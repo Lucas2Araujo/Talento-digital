@@ -68,7 +68,9 @@ class _ProfessorShellScreenState extends State<ProfessorShellScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final isWide = MediaQuery.of(context).size.width >= 760;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final isWide = screenWidth >= 760;
+    final isCompact = screenWidth < 480;
 
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
@@ -155,16 +157,16 @@ class _ProfessorShellScreenState extends State<ProfessorShellScreen> {
                     // Troca de Aba Integrada: Alunos | Cantinho da Alegria
                     SegmentedButton<int>(
                       showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment<int>(
+                      segments: [
+                        const ButtonSegment<int>(
                           value: 0,
                           icon: Icon(Icons.groups_rounded, size: 18),
                           label: Text('Alunos'),
                         ),
                         ButtonSegment<int>(
                           value: 1,
-                          icon: Icon(Icons.storefront_rounded, size: 18),
-                          label: Text('Cantinho da Alegria'),
+                          icon: const Icon(Icons.storefront_rounded, size: 18),
+                          label: Text(isCompact ? 'Cantinho' : 'Cantinho da Alegria'),
                         ),
                       ],
                       selected: {_tabIndex},

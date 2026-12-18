@@ -892,12 +892,13 @@ class _FeirinhaPdvScreenState extends State<FeirinhaPdvScreen> {
 
                         return Card(
                           margin: EdgeInsets.zero,
-                          clipBehavior: Clip.antiAlias,
-                          child: Opacity(
-                            opacity: indisponivel ? 0.55 : 1.0,
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Column(
+                          clipBehavior: Clip.hardEdge,
+                          color: indisponivel
+                              ? cs.surfaceContainerHighest.withValues(alpha: 0.55)
+                              : null,
+                          child: Padding(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(
                                 mainAxisAlignment:
                                     MainAxisAlignment.spaceBetween,
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1002,9 +1003,8 @@ class _FeirinhaPdvScreenState extends State<FeirinhaPdvScreen> {
                                 ],
                               ),
                             ),
-                          ),
-                        );
-                      },
+                          );
+                        },
                     ),
         ),
       ],
@@ -1152,25 +1152,60 @@ class _FeirinhaPdvScreenState extends State<FeirinhaPdvScreen> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Carrinho ($_totalItens ${_totalItens == 1 ? 'item' : 'itens'})',
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: cs.onSurfaceVariant,
-                ),
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: _carrinho.isEmpty
+                ? null
+                : () {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      showDragHandle: true,
+                      builder: (sheetCtx) => StatefulBuilder(
+                        builder: (sheetCtx, setSheetState) {
+                          return SizedBox(
+                            height: MediaQuery.sizeOf(sheetCtx).height * 0.65,
+                            child: _buildResumoCarrinho(sheetCtx, cs),
+                          );
+                        },
+                      ),
+                    );
+                  },
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        'Carrinho ($_totalItens ${_totalItens == 1 ? 'item' : 'itens'})',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      if (_carrinho.isNotEmpty) ...[
+                        const SizedBox(width: 6),
+                        Icon(
+                          Icons.keyboard_arrow_up_rounded,
+                          size: 18,
+                          color: cs.primary,
+                        ),
+                      ],
+                    ],
+                  ),
+                  Text(
+                    '$_totalTalentos Talentos',
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w800,
+                      color: cs.onSurface,
+                    ),
+                  ),
+                ],
               ),
-              Text(
-                '$_totalTalentos Talentos',
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: cs.onSurface,
-                ),
-              ),
-            ],
+            ),
           ),
           const SizedBox(height: 10),
           _buildAcaoFinalizar(context, cs),

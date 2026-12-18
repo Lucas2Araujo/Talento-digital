@@ -59,11 +59,11 @@ class _AlunosScreenState extends State<AlunosScreen> {
   }
 
   Future<void> _carregarAlunos() async {
-    setState(() => _loading = true);
+    if (_alunos.isEmpty) {
+      setState(() => _loading = true);
+    }
     try {
-      final list = await (_filtro.trim().isEmpty
-          ? widget.repository.listarAlunos()
-          : widget.repository.buscarAlunosPorNome(_filtro.trim()));
+      final list = await widget.repository.listarAlunos();
       if (mounted) {
         setState(() {
           _alunos = list;
@@ -355,271 +355,288 @@ class _AlunosScreenState extends State<AlunosScreen> {
         .where((t) => t != null && t.isNotEmpty)
         .toSet()
         .toList();
-    final alunosFiltrados = _turmaFiltro == null
-        ? _alunos
-        : _alunos.where((a) => a.turma == _turmaFiltro).toList();
+    final termo = _filtro.trim().toLowerCase();
+    final alunosFiltrados = _alunos.where((a) {
+      if (_turmaFiltro != null && a.turma != _turmaFiltro) return false;
+      if (termo.isNotEmpty && !a.nome.toLowerCase().contains(termo)) {
+        return false;
+      }
+      return true;
+    }).toList();
 
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
-    final content = SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // Barra de busca + Novo Aluno (responsiva, sem banner redundante de NFC)
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final isNarrow = constraints.maxWidth < 700;
-              final searchField = TextField(
-                controller: _searchController,
-                onChanged: (val) {
-                  _filtro = val;
-                  _carregarAlunos();
-                },
-                decoration: InputDecoration(
-                  hintText: 'Buscar aluno pelo nome...',
-                  prefixIcon: const Icon(Icons.search),
-                  suffixIcon: _filtro.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear, size: 18),
-                          onPressed: () {
-                            _searchController.clear();
-                            _filtro = '';
-                            _carregarAlunos();
-                          },
-                        )
-                      : null,
-                ),
-              );
+    final headerWidget = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Barra de busca + Novo Aluno (responsiva, sem banner redundante de NFC)
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final isNarrow = constraints.maxWidth < 700;
+            final searchField = TextField(
+              controller: _searchController,
+              onChanged: (val) {
+                setState(() => _filtro = val);
+              },
+              decoration: InputDecoration(
+                hintText: 'Buscar aluno pelo nome...',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _filtro.isNotEmpty
+                    ? IconButton(
+                        icon: const Icon(Icons.clear, size: 18),
+                        onPressed: () {
+                          _searchController.clear();
+                          setState(() => _filtro = '');
+                        },
+                      )
+                    : null,
+              ),
+            );
 
-              final actions = Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (widget.repository.isSandboxMode)
-                    OutlinedButton.icon(
-                      onPressed: () => _nfcListener.simulateScan('DEMO_1'),
-                      icon: const Icon(Icons.sensors, size: 16),
-                      label: const Text('Simular'),
-                    ),
-                  FilledButton.icon(
-                    onPressed: _cadastrarAlunoManual,
-                    icon: const Icon(Icons.person_add_outlined, size: 18),
-                    label: const Text('Novo Aluno'),
-                  ),
-                ],
-              );
-
-              if (isNarrow) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    searchField,
-                    const SizedBox(height: 10),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: actions,
-                    ),
-                  ],
-                );
-              }
-
-              return Row(
-                children: [
-                  Expanded(child: searchField),
-                  const SizedBox(width: 12),
-                  actions,
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 10),
-
-          // Chips de Turmas
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
+            final actions = Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
-                ChoiceChip(
-                  label: Text('Todos (${_alunos.length})'),
-                  selected: _turmaFiltro == null,
-                  onSelected: (_) => setState(() => _turmaFiltro = null),
-                ),
-                const SizedBox(width: 6),
-                for (final t in turmas)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(t!),
-                      selected: _turmaFiltro == t,
-                      onSelected: (_) => setState(() => _turmaFiltro = t),
-                    ),
+                if (widget.repository.isSandboxMode)
+                  OutlinedButton.icon(
+                    onPressed: () => _nfcListener.simulateScan('DEMO_1'),
+                    icon: const Icon(Icons.sensors, size: 16),
+                    label: const Text('Simular'),
                   ),
+                FilledButton.icon(
+                  onPressed: _cadastrarAlunoManual,
+                  icon: const Icon(Icons.person_add_outlined, size: 18),
+                  label: const Text('Novo Aluno'),
+                ),
               ],
-            ),
-          ),
-          const SizedBox(height: 16),
+            );
 
-          // Grid de Alunos
-          if (_loading)
-            const Center(
+            if (isNarrow) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  searchField,
+                  const SizedBox(height: 10),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: actions,
+                  ),
+                ],
+              );
+            }
+
+            return Row(
+              children: [
+                Expanded(child: searchField),
+                const SizedBox(width: 12),
+                actions,
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 10),
+
+        // Chips de Turmas
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              ChoiceChip(
+                label: Text('Todos (${_alunos.length})'),
+                selected: _turmaFiltro == null,
+                onSelected: (_) => setState(() => _turmaFiltro = null),
+              ),
+              const SizedBox(width: 6),
+              for (final t in turmas)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(t!),
+                    selected: _turmaFiltro == t,
+                    onSelected: (_) => setState(() => _turmaFiltro = t),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+      ],
+    );
+
+    final content = CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+          sliver: SliverToBoxAdapter(child: headerWidget),
+        ),
+        if (_loading)
+          const SliverToBoxAdapter(
+            child: Center(
               child: Padding(
                 padding: EdgeInsets.all(32),
                 child: CircularProgressIndicator(),
               ),
-            )
-          else if (alunosFiltrados.isEmpty)
-            Container(
-              padding: const EdgeInsets.all(32),
-              decoration: BoxDecoration(
-                color: cs.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: theme.dividerColor),
-              ),
-              child: Column(
-                children: [
-                  Icon(Icons.groups_outlined,
-                      size: 48, color: cs.onSurfaceVariant),
-                  const SizedBox(height: 10),
-                  Text(
-                    'Nenhum aluno encontrado',
-                    style: TextStyle(
-                      fontWeight: FontWeight.w700,
-                      fontSize: 15,
-                      color: cs.onSurface,
+            ),
+          )
+        else if (alunosFiltrados.isEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            sliver: SliverToBoxAdapter(
+              child: Container(
+                padding: const EdgeInsets.all(32),
+                decoration: BoxDecoration(
+                  color: cs.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: theme.dividerColor),
+                ),
+                child: Column(
+                  children: [
+                    Icon(Icons.groups_outlined,
+                        size: 48, color: cs.onSurfaceVariant),
+                    const SizedBox(height: 10),
+                    Text(
+                      'Nenhum aluno encontrado',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 15,
+                        color: cs.onSurface,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Clique em "Novo Aluno" ou aproxime um cartão NFC para começar.',
-                    style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
-                    textAlign: TextAlign.center,
-                  ),
-                ],
+                    const SizedBox(height: 4),
+                    Text(
+                      'Clique em "Novo Aluno" ou aproxime um cartão NFC para começar.',
+                      style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
+                ),
               ),
-            )
-          else
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
+            ),
+          )
+        else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            sliver: SliverGrid(
               gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
                 maxCrossAxisExtent: 250,
                 mainAxisExtent: 248,
                 crossAxisSpacing: 14,
                 mainAxisSpacing: 14,
               ),
-              itemCount: alunosFiltrados.length,
-              itemBuilder: (ctx, i) {
-                final a = alunosFiltrados[i];
-                final semCartao = (a.tagAtualUid ?? a.uid).startsWith('MANUAL_');
+              delegate: SliverChildBuilderDelegate(
+                (ctx, i) {
+                  final a = alunosFiltrados[i];
+                  final semCartao = (a.tagAtualUid ?? a.uid).startsWith('MANUAL_');
 
-                return Card(
-                  margin: EdgeInsets.zero,
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () {
-                      AlunoDetalhesModal.show(
-                        context,
-                        aluno: a,
-                        repository: widget.repository,
-                        onDataChanged: _carregarAlunos,
-                      );
-                    },
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          ImageHelperService.buildAvatarWidget(
-                            fotoBase64: a.fotoBase64,
-                            avatarId: a.avatarId,
-                            avatarConfig: a.avatarConfig,
-                            nome: a.nome,
-                            size: 76,
-                          ),
-                          Column(
-                            children: [
-                              Text(
-                                a.nome,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 17,
-                                  color: cs.onSurface,
+                  return Card(
+                    margin: EdgeInsets.zero,
+                    clipBehavior: Clip.hardEdge,
+                    child: InkWell(
+                      onTap: () {
+                        AlunoDetalhesModal.show(
+                          context,
+                          aluno: a,
+                          repository: widget.repository,
+                          onDataChanged: _carregarAlunos,
+                        );
+                      },
+                      child: Padding(
+                        padding: const EdgeInsets.all(14),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            ImageHelperService.buildAvatarWidget(
+                              fotoBase64: a.fotoBase64,
+                              avatarId: a.avatarId,
+                              avatarConfig: a.avatarConfig,
+                              nome: a.nome,
+                              size: 76,
+                            ),
+                            Column(
+                              children: [
+                                Text(
+                                  a.nome,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w800,
+                                    fontSize: 17,
+                                    color: cs.onSurface,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(height: 4),
-                              Wrap(
-                                spacing: 6,
-                                runSpacing: 4,
-                                alignment: WrapAlignment.center,
-                                children: [
-                                  if (a.turma != null && a.turma!.isNotEmpty)
-                                    Text(
-                                      a.turma!,
-                                      style: TextStyle(
-                                        fontSize: 11,
-                                        color: cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  if (semCartao)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: Colors.amber.withValues(alpha: 0.16),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        'Sem cartão',
+                                const SizedBox(height: 4),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    if (a.turma != null && a.turma!.isNotEmpty)
+                                      Text(
+                                        a.turma!,
                                         style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w700,
-                                          color: Colors.amber.shade800,
+                                          fontSize: 11,
+                                          color: cs.onSurfaceVariant,
                                         ),
                                       ),
-                                    ),
-                                ],
-                              ),
-                            ],
-                          ),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: cs.primary.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(Icons.stars_rounded,
-                                    color: cs.primary, size: 19),
-                                const SizedBox(width: 6),
-                                Text(
-                                  '${a.saldoTalentos} T',
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w900,
-                                    fontSize: 18,
-                                    color: cs.primary,
-                                  ),
+                                    if (semCartao)
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: Colors.amber.withValues(alpha: 0.16),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          'Sem cartão',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w700,
+                                            color: Colors.amber.shade800,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ],
                             ),
-                          ),
-                        ],
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                color: cs.primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(Icons.stars_rounded,
+                                      color: cs.primary, size: 19),
+                                  const SizedBox(width: 6),
+                                  Text(
+                                    '${a.saldoTalentos} T',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w900,
+                                      fontSize: 18,
+                                      color: cs.primary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-                );
-              },
+                  );
+                },
+                childCount: alunosFiltrados.length,
+              ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
 
     if (widget.embedded) {

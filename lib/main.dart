@@ -3,6 +3,7 @@ import 'database/app_database.dart';
 import 'database/talentos_repository.dart';
 import 'screens/totem_screen.dart';
 import 'services/firestore_sync_service.dart';
+import 'services/performance_service.dart';
 import 'services/sound_service.dart';
 import 'theme/app_themes.dart';
 import 'theme/totem_skins/totem_animation.dart';
@@ -12,6 +13,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   AppDatabase.setupPlatformDriver();
+  await PerformanceService.instance.detectAndStart();
   await ThemeController.instance.load();
   await TotemSkinController.instance.load();
   await TotemAnimationController.instance.load();

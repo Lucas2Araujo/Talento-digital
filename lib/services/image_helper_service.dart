@@ -1,3 +1,4 @@
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
 import 'dart:ui' as ui;
@@ -21,12 +22,30 @@ class ImageHelperService {
   /// Paleta leve para customização de cor de fundo e cor de detalhe/borda do avatar.
   static const Map<String, Color> avatarPalette = {
     'azul': Color(0xFF38BDF8),
+    'turquesa': Color(0xFF2DD4BF),
     'verde': Color(0xFF4ADE80),
+    'lima': Color(0xFFA3E635),
     'amarelo': Color(0xFFFACC15),
     'laranja': Color(0xFFFB923C),
+    'vermelho': Color(0xFFF87171),
     'rosa': Color(0xFFF472B6),
     'roxo': Color(0xFFA78BFA),
+    'indigo': Color(0xFF818CF8),
     'ardosia': Color(0xFF64748B),
+  };
+
+  static const Map<String, String> avatarPaletteLabels = {
+    'azul': 'Azul',
+    'turquesa': 'Turquesa',
+    'verde': 'Verde',
+    'lima': 'Lima',
+    'amarelo': 'Amarelo',
+    'laranja': 'Laranja',
+    'vermelho': 'Vermelho',
+    'rosa': 'Rosa',
+    'roxo': 'Roxo',
+    'indigo': 'Índigo',
+    'ardosia': 'Ardósia',
   };
 
   /// Adereços vetoriais leves disponíveis para o avatar.
@@ -95,11 +114,20 @@ class ImageHelperService {
     'raposa': 'dog',
   };
 
-  static AvatarInfo? resolveAvatar(String? avatarId) {
+  static String? resolveAvatarKey(String? avatarId) {
     if (avatarId == null || avatarId.isEmpty) return null;
     final key = _legacyAvatarAliases[avatarId] ?? avatarId;
-    return avatares[key];
+    return avatares.containsKey(key) ? key : null;
   }
+
+  static AvatarInfo? resolveAvatar(String? avatarId) {
+    final key = resolveAvatarKey(avatarId);
+    return key != null ? avatares[key] : null;
+  }
+
+  @visibleForTesting
+  static bool hasAnchorFor(String key) =>
+      _roundAnchors.containsKey(key) && _squareAnchors.containsKey(key);
 
   static const Map<String, ({String nome, String emoji, Color corFundo})> iconesProduto = {
     'brinquedo': (nome: 'Brinquedo', emoji: '🧸', corFundo: Color(0xFFFFECB3)),
@@ -111,6 +139,31 @@ class ImageHelperService {
   };
 
   static final Random _random = Random();
+
+  static const int _maxBase64CacheEntries = 120;
+  static final LinkedHashMap<String, Uint8List> _base64Cache =
+      LinkedHashMap<String, Uint8List>();
+
+  /// Decodifica Base64 com cache LRU em memória para evitar re-decodificação
+  /// a cada rebuild/rolagem e preservar o cache de Image.memory.
+  static Uint8List? decodeBase64Cached(String? base64Str) {
+    if (base64Str == null || base64Str.isEmpty) return null;
+    final cached = _base64Cache.remove(base64Str);
+    if (cached != null) {
+      _base64Cache[base64Str] = cached;
+      return cached;
+    }
+    try {
+      final bytes = base64Decode(base64Str);
+      if (_base64Cache.length >= _maxBase64CacheEntries) {
+        _base64Cache.remove(_base64Cache.keys.first);
+      }
+      _base64Cache[base64Str] = bytes;
+      return bytes;
+    } catch (_) {
+      return null;
+    }
+  }
 
   static String sortearAvatar() {
     final keys = avatares.keys.toList();
@@ -219,10 +272,11 @@ class ImageHelperService {
     }
 
     if (temFoto) {
-      try {
-        final bytes = base64Decode(fotoBase64);
+      final bytes = decodeBase64Cached(fotoBase64);
+      if (bytes != null) {
         final isSquare = cfg.formato == 'quadrado';
         final radius = BorderRadius.circular(size * 0.22);
+        final decodeWidth = (size * 2).round().clamp(64, 240);
 
         final fotoWidget = Container(
           width: size,
@@ -239,6 +293,8 @@ class ImageHelperService {
                     bytes,
                     width: size,
                     height: size,
+                    cacheWidth: decodeWidth,
+                    filterQuality: FilterQuality.low,
                     fit: BoxFit.cover,
                     gaplessPlayback: true,
                     errorBuilder: (_, _, _) => _buildCustomAvatar(
@@ -256,6 +312,8 @@ class ImageHelperService {
                     bytes,
                     width: size,
                     height: size,
+                    cacheWidth: decodeWidth,
+                    filterQuality: FilterQuality.low,
                     fit: BoxFit.cover,
                     gaplessPlayback: true,
                     errorBuilder: (_, _, _) => _buildCustomAvatar(
@@ -298,8 +356,6 @@ class ImageHelperService {
         }
 
         return fotoWidget;
-      } catch (_) {
-        // Fallback para avatar
       }
     }
 
@@ -321,9 +377,10 @@ class ImageHelperService {
     double borderWidth,
     Color borderColor,
   ) {
-    final avatarData = resolveAvatar(avatarId);
+    final resolvedKey = resolveAvatarKey(avatarId);
+    final avatarData = resolvedKey != null ? avatares[resolvedKey] : null;
     final isSquare = cfg.formato == 'quadrado';
-    final bg = resolvePaletteColor(cfg.corFundo)?.withValues(alpha: 0.25) ??
+    final bg = resolvePaletteColor(cfg.corFundo)?.withValues(alpha: 0.30) ??
         avatarData?.corFundo ??
         const Color(0xFFE2E8F0);
     final asset = avatarData == null
@@ -345,7 +402,8 @@ class ImageHelperService {
           ? Image.asset(
               asset,
               fit: BoxFit.contain,
-              cacheWidth: 160,
+              cacheWidth: (size * 2).round().clamp(64, 240),
+              filterQuality: FilterQuality.low,
               errorBuilder: (_, _, _) => _buildInitial(nome, size),
             )
           : _buildInitial(nome, size),
@@ -368,6 +426,8 @@ class ImageHelperService {
                 painter: _AderecoPainter(
                   adereco: cfg.adereco,
                   accent: borderColor,
+                  avatarKey: resolvedKey,
+                  isSquare: isSquare,
                 ),
               ),
             ),
@@ -395,22 +455,22 @@ class ImageHelperService {
     required String nome,
     double size = 56,
   }) {
-    if (fotoBase64 != null && fotoBase64.isNotEmpty) {
-      try {
-        final bytes = base64Decode(fotoBase64);
-        return ClipRRect(
-          borderRadius: BorderRadius.circular(12),
-          child: Image.memory(
-            bytes,
-            width: size,
-            height: size,
-            fit: BoxFit.cover,
-            gaplessPlayback: true,
-            errorBuilder: (context, error, stackTrace) =>
-                _buildFallbackProdutoIcon(iconeId, nome, size),
-          ),
-        );
-      } catch (_) {}
+    final bytes = decodeBase64Cached(fotoBase64);
+    if (bytes != null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Image.memory(
+          bytes,
+          width: size,
+          height: size,
+          cacheWidth: (size * 2).round().clamp(64, 240),
+          filterQuality: FilterQuality.low,
+          fit: BoxFit.cover,
+          gaplessPlayback: true,
+          errorBuilder: (context, error, stackTrace) =>
+              _buildFallbackProdutoIcon(iconeId, nome, size),
+        ),
+      );
     }
 
     return _buildFallbackProdutoIcon(iconeId, nome, size);
@@ -440,37 +500,184 @@ class ImageHelperService {
   }
 }
 
-/// Desenha adereços vetoriais leves sobre o avatar (zero shaders/blurs).
+class _AvatarAnchor {
+  final double aspect;
+  final double topY;
+  final double eyeY;
+  final double eyeHalfSpan;
+
+  const _AvatarAnchor(this.aspect, this.topY, this.eyeY, this.eyeHalfSpan);
+}
+
+const _defaultAnchor = _AvatarAnchor(1.0, 0.01, 0.48, 0.21);
+
+const Map<String, _AvatarAnchor> _roundAnchors = {
+  'bear': _AvatarAnchor(162 / 140, 0.029, 0.420, 0.205),
+  'buffalo': _AvatarAnchor(191 / 160, 0.044, 0.413, 0.185),
+  'chick': _AvatarAnchor(137 / 136, 0.007, 0.518, 0.260),
+  'chicken': _AvatarAnchor(136 / 153, 0.000, 0.571, 0.262),
+  'cow': _AvatarAnchor(153 / 136, 0.007, 0.385, 0.203),
+  'crocodile': _AvatarAnchor(137 / 136, 0.007, 0.172, 0.194),
+  'dog': _AvatarAnchor(137 / 165, 0.182, 0.562, 0.246),
+  'duck': _AvatarAnchor(137 / 136, 0.007, 0.452, 0.194),
+  'elephant': _AvatarAnchor(191 / 162, 0.006, 0.481, 0.185),
+  'frog': _AvatarAnchor(138 / 152, 0.092, 0.160, 0.200),
+  'giraffe': _AvatarAnchor(162 / 170, 0.200, 0.633, 0.223),
+  'goat': _AvatarAnchor(192 / 179, 0.128, 0.458, 0.173),
+  'gorilla': _AvatarAnchor(137 / 136, 0.007, 0.509, 0.230),
+  'hippo': _AvatarAnchor(162 / 136, 0.007, 0.548, 0.220),
+  'horse': _AvatarAnchor(137 / 149, 0.034, 0.425, 0.262),
+  'monkey': _AvatarAnchor(182 / 136, 0.007, 0.490, 0.151),
+  'moose': _AvatarAnchor(277 / 170, 0.159, 0.496, 0.130),
+  'narwhal': _AvatarAnchor(146 / 163, 0.006, 0.538, 0.263),
+  'owl': _AvatarAnchor(136 / 136, 0.007, 0.502, 0.200),
+  'panda': _AvatarAnchor(182 / 136, 0.007, 0.425, 0.258),
+  'parrot': _AvatarAnchor(137 / 136, 0.007, 0.534, 0.177),
+  'penguin': _AvatarAnchor(148 / 136, 0.007, 0.530, 0.192),
+  'pig': _AvatarAnchor(152 / 136, 0.007, 0.517, 0.236),
+  'rabbit': _AvatarAnchor(137 / 184, 0.239, 0.547, 0.202),
+  'rhino': _AvatarAnchor(162 / 136, 0.007, 0.549, 0.220),
+  'sloth': _AvatarAnchor(137 / 136, 0.007, 0.504, 0.244),
+  'snake': _AvatarAnchor(136 / 150, 0.007, 0.554, 0.261),
+  'walrus': _AvatarAnchor(136 / 146, 0.007, 0.370, 0.135),
+  'whale': _AvatarAnchor(146 / 162, 0.006, 0.455, 0.220),
+  'zebra': _AvatarAnchor(136 / 149, 0.047, 0.421, 0.208),
+};
+
+const Map<String, _AvatarAnchor> _squareAnchors = {
+  'bear': _AvatarAnchor(170 / 136, 0.000, 0.410, 0.196),
+  'buffalo': _AvatarAnchor(192 / 162, 0.049, 0.402, 0.184),
+  'chick': _AvatarAnchor(136 / 136, 0.000, 0.496, 0.263),
+  'chicken': _AvatarAnchor(136 / 153, 0.000, 0.580, 0.262),
+  'cow': _AvatarAnchor(194 / 136, 0.000, 0.385, 0.165),
+  'crocodile': _AvatarAnchor(136 / 136, 0.000, 0.167, 0.174),
+  'dog': _AvatarAnchor(136 / 169, 0.195, 0.531, 0.247),
+  'duck': _AvatarAnchor(136 / 136, 0.000, 0.452, 0.196),
+  'elephant': _AvatarAnchor(192 / 146, 0.068, 0.373, 0.184),
+  'frog': _AvatarAnchor(146 / 136, 0.000, 0.180, 0.200),
+  'giraffe': _AvatarAnchor(170 / 169, 0.195, 0.635, 0.211),
+  'goat': _AvatarAnchor(192 / 179, 0.123, 0.449, 0.174),
+  'gorilla': _AvatarAnchor(136 / 136, 0.000, 0.521, 0.243),
+  'hippo': _AvatarAnchor(174 / 136, 0.000, 0.549, 0.205),
+  'horse': _AvatarAnchor(136 / 151, 0.099, 0.428, 0.264),
+  'monkey': _AvatarAnchor(182 / 136, 0.000, 0.436, 0.152),
+  'moose': _AvatarAnchor(276 / 170, 0.159, 0.491, 0.130),
+  'narwhal': _AvatarAnchor(154 / 153, 0.007, 0.619, 0.248),
+  'owl': _AvatarAnchor(136 / 136, 0.000, 0.489, 0.199),
+  'panda': _AvatarAnchor(186 / 136, 0.000, 0.436, 0.251),
+  'parrot': _AvatarAnchor(136 / 136, 0.000, 0.517, 0.179),
+  'penguin': _AvatarAnchor(155 / 136, 0.000, 0.475, 0.183),
+  'pig': _AvatarAnchor(178 / 136, 0.000, 0.422, 0.200),
+  'rabbit': _AvatarAnchor(136 / 184, 0.234, 0.520, 0.203),
+  'rhino': _AvatarAnchor(171 / 136, 0.000, 0.549, 0.209),
+  'sloth': _AvatarAnchor(136 / 136, 0.000, 0.482, 0.244),
+  'snake': _AvatarAnchor(136 / 147, 0.000, 0.543, 0.261),
+  'walrus': _AvatarAnchor(136 / 142, 0.000, 0.345, 0.135),
+  'whale': _AvatarAnchor(156 / 165, 0.006, 0.406, 0.205),
+  'zebra': _AvatarAnchor(136 / 153, 0.111, 0.416, 0.203),
+};
+
+/// Desenha adereços vetoriais leves e calibrados por animal (zero shaders/blurs).
 class _AderecoPainter extends CustomPainter {
   final String adereco;
   final Color accent;
+  final String? avatarKey;
+  final bool isSquare;
 
-  const _AderecoPainter({required this.adereco, required this.accent});
+  const _AderecoPainter({
+    required this.adereco,
+    required this.accent,
+    required this.avatarKey,
+    required this.isSquare,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
 
+    final anchor = (isSquare
+            ? _squareAnchors[avatarKey]
+            : _roundAnchors[avatarKey]) ??
+        _defaultAnchor;
+
+    // Calcula o retângulo exato da imagem dentro do BoxFit.contain com padding 8%
+    final pad = w * 0.08;
+    final innerW = w - pad * 2;
+    final innerH = h - pad * 2;
+    final double drawW;
+    final double drawH;
+    final double drawX;
+    final double drawY;
+    if (anchor.aspect >= 1.0) {
+      drawW = innerW;
+      drawH = innerW / anchor.aspect;
+      drawX = pad;
+      drawY = pad + (innerH - drawH) / 2;
+    } else {
+      drawH = innerH;
+      drawW = innerH * anchor.aspect;
+      drawY = pad;
+      drawX = pad + (innerW - drawW) / 2;
+    }
+
+    final headCenterX = drawX + drawW * 0.5;
+    final headTopY = drawY + drawH * anchor.topY;
+    final eyeY = drawY + drawH * anchor.eyeY;
+    final eyeSpanPx = drawW * anchor.eyeHalfSpan;
+
     switch (adereco) {
       case 'oculos':
+        final strokeW = (w * 0.038).clamp(1.4, 3.6);
         final framePaint = Paint()
           ..color = const Color(0xFF0F172A)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = (w * 0.045).clamp(1.6, 4.0);
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = strokeW;
         final lensPaint = Paint()
-          ..color = const Color(0xFF0F172A).withValues(alpha: 0.28);
-        final r = w * 0.14;
-        final leftCenter = Offset(w * 0.34, h * 0.48);
-        final rightCenter = Offset(w * 0.66, h * 0.48);
+          ..color = const Color(0xFF0F172A).withValues(alpha: 0.24);
+        final glarePaint = Paint()
+          ..color = Colors.white.withValues(alpha: 0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeCap = StrokeCap.round
+          ..strokeWidth = (strokeW * 0.55).clamp(0.8, 2.0);
+
+        final r = (eyeSpanPx * 0.62).clamp(drawW * 0.085, drawW * 0.145);
+        final leftCenter = Offset(headCenterX - eyeSpanPx, eyeY);
+        final rightCenter = Offset(headCenterX + eyeSpanPx, eyeY);
+
         canvas.drawCircle(leftCenter, r, lensPaint);
         canvas.drawCircle(rightCenter, r, lensPaint);
         canvas.drawCircle(leftCenter, r, framePaint);
         canvas.drawCircle(rightCenter, r, framePaint);
+
+        // Ponte entre as lentes
         canvas.drawLine(
-          Offset(w * 0.48, h * 0.48),
-          Offset(w * 0.52, h * 0.48),
+          Offset(leftCenter.dx + r, eyeY),
+          Offset(rightCenter.dx - r, eyeY),
           framePaint,
+        );
+        // Hastes laterais curtas
+        canvas.drawLine(
+          Offset(leftCenter.dx - r, eyeY - r * 0.15),
+          Offset(leftCenter.dx - r - drawW * 0.05, eyeY - r * 0.35),
+          framePaint,
+        );
+        canvas.drawLine(
+          Offset(rightCenter.dx + r, eyeY - r * 0.15),
+          Offset(rightCenter.dx + r + drawW * 0.05, eyeY - r * 0.35),
+          framePaint,
+        );
+        // Reflexo sutil
+        canvas.drawLine(
+          Offset(leftCenter.dx - r * 0.45, eyeY - r * 0.35),
+          Offset(leftCenter.dx - r * 0.15, eyeY - r * 0.55),
+          glarePaint,
+        );
+        canvas.drawLine(
+          Offset(rightCenter.dx - r * 0.45, eyeY - r * 0.35),
+          Offset(rightCenter.dx - r * 0.15, eyeY - r * 0.55),
+          glarePaint,
         );
         break;
 
@@ -479,15 +686,19 @@ class _AderecoPainter extends CustomPainter {
         final stroke = Paint()
           ..color = const Color(0xFFB45309)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = (w * 0.03).clamp(1.2, 2.5);
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = (w * 0.028).clamp(1.1, 2.4);
+        final crownW = (eyeSpanPx * 1.65).clamp(w * 0.30, w * 0.48);
+        final crownH = h * 0.21;
+        final baseY = headTopY + h * 0.03;
         final path = Path()
-          ..moveTo(w * 0.26, h * 0.14)
-          ..lineTo(w * 0.30, h * -0.05)
-          ..lineTo(w * 0.42, h * 0.06)
-          ..lineTo(w * 0.50, h * -0.10)
-          ..lineTo(w * 0.58, h * 0.06)
-          ..lineTo(w * 0.70, h * -0.05)
-          ..lineTo(w * 0.74, h * 0.14)
+          ..moveTo(headCenterX - crownW * 0.50, baseY)
+          ..lineTo(headCenterX - crownW * 0.42, baseY - crownH * 0.78)
+          ..lineTo(headCenterX - crownW * 0.18, baseY - crownH * 0.35)
+          ..lineTo(headCenterX, baseY - crownH)
+          ..lineTo(headCenterX + crownW * 0.18, baseY - crownH * 0.35)
+          ..lineTo(headCenterX + crownW * 0.42, baseY - crownH * 0.78)
+          ..lineTo(headCenterX + crownW * 0.50, baseY)
           ..close();
         canvas.drawPath(path, fill);
         canvas.drawPath(path, stroke);
@@ -496,17 +707,30 @@ class _AderecoPainter extends CustomPainter {
       case 'chapeu':
         final brim = Paint()..color = const Color(0xFF334155);
         final top = Paint()..color = accent;
+        final hatW = (eyeSpanPx * 1.75).clamp(w * 0.34, w * 0.52);
+        final brimW = hatW * 1.45;
+        final baseY = headTopY + h * 0.03;
         canvas.drawRRect(
           RRect.fromRectAndRadius(
-            Rect.fromLTWH(w * 0.28, h * -0.12, w * 0.44, h * 0.22),
-            Radius.circular(w * 0.06),
+            Rect.fromLTWH(
+              headCenterX - hatW * 0.5,
+              baseY - h * 0.20,
+              hatW,
+              h * 0.20,
+            ),
+            Radius.circular(w * 0.05),
           ),
           top,
         );
         canvas.drawRRect(
           RRect.fromRectAndRadius(
-            Rect.fromLTWH(w * 0.16, h * 0.06, w * 0.68, h * 0.09),
-            Radius.circular(w * 0.05),
+            Rect.fromLTWH(
+              headCenterX - brimW * 0.5,
+              baseY - h * 0.04,
+              brimW,
+              h * 0.08,
+            ),
+            Radius.circular(w * 0.04),
           ),
           brim,
         );
@@ -518,10 +742,10 @@ class _AderecoPainter extends CustomPainter {
           ..color = const Color(0xFFB45309)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.4;
-        final cx = w * 0.82;
-        final cy = h * 0.16;
-        final outer = w * 0.16;
-        final inner = w * 0.07;
+        final cx = w * 0.83;
+        final cy = h * 0.17;
+        final outer = w * 0.15;
+        final inner = w * 0.065;
         final p = Path();
         for (int i = 0; i < 10; i++) {
           final rad = (i * 36 - 90) * pi / 180;
@@ -542,24 +766,30 @@ class _AderecoPainter extends CustomPainter {
       case 'laco':
         final bow = Paint()..color = const Color(0xFFEC4899);
         final center = Paint()..color = const Color(0xFFBE185D);
+        final bowY = headTopY + h * 0.03;
+        final bowW = (eyeSpanPx * 1.45).clamp(w * 0.26, w * 0.42);
+        final bowH = h * 0.10;
         final leftWing = Path()
-          ..moveTo(w * 0.50, h * 0.08)
-          ..lineTo(w * 0.30, h * -0.04)
-          ..lineTo(w * 0.30, h * 0.16)
+          ..moveTo(headCenterX, bowY)
+          ..lineTo(headCenterX - bowW * 0.5, bowY - bowH)
+          ..lineTo(headCenterX - bowW * 0.5, bowY + bowH)
           ..close();
         final rightWing = Path()
-          ..moveTo(w * 0.50, h * 0.08)
-          ..lineTo(w * 0.70, h * -0.04)
-          ..lineTo(w * 0.70, h * 0.16)
+          ..moveTo(headCenterX, bowY)
+          ..lineTo(headCenterX + bowW * 0.5, bowY - bowH)
+          ..lineTo(headCenterX + bowW * 0.5, bowY + bowH)
           ..close();
         canvas.drawPath(leftWing, bow);
         canvas.drawPath(rightWing, bow);
-        canvas.drawCircle(Offset(w * 0.50, h * 0.07), w * 0.06, center);
+        canvas.drawCircle(Offset(headCenterX, bowY), w * 0.052, center);
         break;
     }
   }
 
   @override
   bool shouldRepaint(covariant _AderecoPainter oldDelegate) =>
-      oldDelegate.adereco != adereco || oldDelegate.accent != accent;
+      oldDelegate.adereco != adereco ||
+      oldDelegate.accent != accent ||
+      oldDelegate.avatarKey != avatarKey ||
+      oldDelegate.isSquare != isSquare;
 }

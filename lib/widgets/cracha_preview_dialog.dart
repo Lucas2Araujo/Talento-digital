@@ -120,13 +120,15 @@ class _CrachaPreviewDialogState extends State<CrachaPreviewDialog> {
     return AlertDialog(
       title: const Text('Gerar Crachá'),
       content: SizedBox(
-        width: 340,
+        width: (MediaQuery.sizeOf(context).width * 0.88).clamp(260.0, 340.0),
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               // Cartão do Crachá pronto para captura PNG / PDF
-              RepaintBoundary(
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: RepaintBoundary(
                 key: _crachaKey,
                 child: Container(
                   width: 300,
@@ -235,6 +237,7 @@ class _CrachaPreviewDialogState extends State<CrachaPreviewDialog> {
                     ],
                   ),
                 ),
+              ),
               ),
               const SizedBox(height: 14),
               Text(

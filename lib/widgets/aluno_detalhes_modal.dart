@@ -307,7 +307,7 @@ class _AlunoDetalhesModalState extends State<AlunoDetalhesModal> {
             return AlertDialog(
               title: const Text('Editar Dados do Aluno'),
               content: SizedBox(
-                width: 380,
+                width: (MediaQuery.sizeOf(ctx).width * 0.88).clamp(280.0, 380.0),
                 child: SingleChildScrollView(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -434,379 +434,443 @@ class _AlunoDetalhesModalState extends State<AlunoDetalhesModal> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) {
           final cs = Theme.of(ctx).colorScheme;
+          final screenSize = MediaQuery.sizeOf(ctx);
+          final dialogWidth = (screenSize.width * 0.92).clamp(300.0, 680.0);
+          final isWide = dialogWidth >= 560;
+          final avatarEntries = ImageHelperService.avatares.entries.toList();
+
+          final previewColumn = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ImageHelperService.buildAvatarWidget(
+                      fotoBase64: fotoBase64Atual,
+                      avatarId: avatarSelecionado,
+                      avatarConfig: configAtual,
+                      nome: _aluno.nome,
+                      size: 92,
+                      borderColor: cs.primary,
+                    ),
+                    if (configAtual.modoExibicao == 'ambos' &&
+                        fotoBase64Atual != null &&
+                        avatarSelecionado != null) ...[
+                      const SizedBox(width: 14),
+                      ImageHelperService.buildAvatarWidget(
+                        avatarId: avatarSelecionado,
+                        avatarConfig: configAtual.copyWith(modoExibicao: 'avatar'),
+                        nome: _aluno.nome,
+                        size: 64,
+                        borderColor: cs.primary,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                'Modo de exibição no perfil e Totem',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: ImageHelperService.modosExibicao.entries.map((m) {
+                  return ChoiceChip(
+                    label: Text(m.value),
+                    selected: configAtual.modoExibicao == m.key,
+                    onSelected: (_) => setDlg(() {
+                      configAtual = configAtual.copyWith(modoExibicao: m.key);
+                    }),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: processandoFoto
+                          ? null
+                          : () async {
+                              setDlg(() {
+                                processandoFoto = true;
+                                erroFoto = null;
+                              });
+                              try {
+                                final result = await FilePicker.pickFiles(
+                                  type: FileType.image,
+                                  withData: true,
+                                );
+                                if (result == null || result.files.isEmpty) {
+                                  if (ctx.mounted) {
+                                    setDlg(() => processandoFoto = false);
+                                  }
+                                  return;
+                                }
+                                final file = result.files.first;
+                                var bytes = file.bytes;
+                                if (bytes == null && file.path != null) {
+                                  bytes = await readLocalFileBytes(file.path!);
+                                }
+                                String? comprimida;
+                                if (bytes != null) {
+                                  comprimida = await ImageHelperService
+                                      .comprimirFotoParaBase64(bytes);
+                                }
+                                if (!ctx.mounted) return;
+                                setDlg(() {
+                                  processandoFoto = false;
+                                  if (comprimida != null) {
+                                    fotoBase64Atual = comprimida;
+                                    if (configAtual.modoExibicao == 'avatar') {
+                                      configAtual = configAtual.copyWith(
+                                          modoExibicao: 'ambos');
+                                    }
+                                  } else {
+                                    erroFoto =
+                                        'Não foi possível ler ou comprimir a imagem selecionada.';
+                                  }
+                                });
+                              } catch (e) {
+                                if (ctx.mounted) {
+                                  setDlg(() {
+                                    processandoFoto = false;
+                                    erroFoto = 'Erro ao escolher foto: $e';
+                                  });
+                                }
+                              }
+                            },
+                      icon: processandoFoto
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.photo_library_outlined, size: 18),
+                      label: Text(fotoBase64Atual != null
+                          ? 'Trocar Foto'
+                          : 'Escolher Foto'),
+                    ),
+                  ),
+                  if (fotoBase64Atual != null) ...[
+                    const SizedBox(width: 8),
+                    IconButton(
+                      tooltip: 'Remover foto',
+                      onPressed: () => setDlg(() => fotoBase64Atual = null),
+                      icon: Icon(Icons.delete_outline, color: cs.error),
+                    ),
+                  ],
+                ],
+              ),
+              if (erroFoto != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  erroFoto!,
+                  style: TextStyle(fontSize: 12, color: cs.error),
+                ),
+              ],
+            ],
+          );
+
+          Widget buildColorSwatch(MapEntry<String, Color> c, bool isSelected,
+              VoidCallback onTap) {
+            final label =
+                ImageHelperService.avatarPaletteLabels[c.key] ?? c.key;
+            final checkColor = c.value.computeLuminance() > 0.55
+                ? const Color(0xFF0F172A)
+                : Colors.white;
+            return Tooltip(
+              message: label,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: onTap,
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: c.value,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: isSelected
+                          ? cs.onSurface
+                          : Theme.of(ctx).dividerColor,
+                      width: isSelected ? 2.5 : 1,
+                    ),
+                  ),
+                  child: isSelected
+                      ? Icon(Icons.check_rounded, size: 18, color: checkColor)
+                      : null,
+                ),
+              ),
+            );
+          }
+
+          final customColumn = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Avatar (${avatarEntries.length} animais)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: () => setDlg(() {
+                      avatarSelecionado = ImageHelperService.sortearAvatar();
+                    }),
+                    icon: const Icon(Icons.casino_outlined, size: 16),
+                    label: const Text('Sortear'),
+                  ),
+                  if (avatarSelecionado != null)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      onPressed: () => setDlg(() => avatarSelecionado = null),
+                      child: const Text('Remover'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              SizedBox(
+                height: 186,
+                child: GridView.builder(
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 74,
+                    mainAxisExtent: 78,
+                    crossAxisSpacing: 8,
+                    mainAxisSpacing: 8,
+                  ),
+                  itemCount: avatarEntries.length,
+                  itemBuilder: (_, idx) {
+                    final entry = avatarEntries[idx];
+                    final selected = avatarSelecionado == entry.key;
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () =>
+                          setDlg(() => avatarSelecionado = entry.key),
+                      child: Container(
+                        padding: const EdgeInsets.all(5),
+                        decoration: BoxDecoration(
+                          color: entry.value.corFundo,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: selected
+                                ? cs.primary
+                                : Theme.of(ctx).dividerColor,
+                            width: selected ? 2.5 : 1,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: Image.asset(
+                                configAtual.formato == 'quadrado'
+                                    ? entry.value.squareAssetPath
+                                    : entry.value.assetPath,
+                                fit: BoxFit.contain,
+                                cacheWidth: 96,
+                                filterQuality: FilterQuality.low,
+                                errorBuilder: (_, _, _) => const Icon(
+                                  Icons.pets_rounded,
+                                  size: 22,
+                                  color: Color(0xFF1E293B),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              entry.value.nome,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF1E293B),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                children: [
+                  Text(
+                    'Formato',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  SegmentedButton<String>(
+                    showSelectedIcon: false,
+                    segments: const [
+                      ButtonSegment(
+                        value: 'circular',
+                        label: Text('Circular'),
+                      ),
+                      ButtonSegment(
+                        value: 'quadrado',
+                        label: Text('Quadrado'),
+                      ),
+                    ],
+                    selected: {configAtual.formato},
+                    onSelectionChanged: (sel) => setDlg(() {
+                      configAtual = configAtual.copyWith(formato: sel.first);
+                    }),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Cor do fundo',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Padrão'),
+                    selected: configAtual.corFundo == null,
+                    onSelected: (_) => setDlg(() {
+                      configAtual = configAtual.copyWith(limparCorFundo: true);
+                    }),
+                  ),
+                  for (final c in ImageHelperService.avatarPalette.entries)
+                    buildColorSwatch(
+                      c,
+                      configAtual.corFundo == c.key,
+                      () => setDlg(() {
+                        configAtual = configAtual.copyWith(corFundo: c.key);
+                      }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Cor da borda / detalhe',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Padrão'),
+                    selected: configAtual.corDetalhe == null,
+                    onSelected: (_) => setDlg(() {
+                      configAtual =
+                          configAtual.copyWith(limparCorDetalhe: true);
+                    }),
+                  ),
+                  for (final c in ImageHelperService.avatarPalette.entries)
+                    buildColorSwatch(
+                      c,
+                      configAtual.corDetalhe == c.key,
+                      () => setDlg(() {
+                        configAtual = configAtual.copyWith(corDetalhe: c.key);
+                      }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Text(
+                'Adereço',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: ImageHelperService.aderecos.entries.map((ad) {
+                  return ChoiceChip(
+                    label: Text(ad.value),
+                    selected: configAtual.adereco == ad.key,
+                    onSelected: (_) => setDlg(() {
+                      configAtual = configAtual.copyWith(adereco: ad.key);
+                    }),
+                  );
+                }).toList(),
+              ),
+            ],
+          );
+
           return AlertDialog(
             title: const Text('Foto e Avatar do Aluno'),
             content: SizedBox(
-              width: 400,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Pré-visualização combinada (foto + avatar customizado)
-                    Center(
-                      child: ImageHelperService.buildAvatarWidget(
-                        fotoBase64: fotoBase64Atual,
-                        avatarId: avatarSelecionado,
-                        avatarConfig: configAtual,
-                        nome: _aluno.nome,
-                        size: 92,
-                        borderColor: cs.primary,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Modo de Exibição (Foto + Selo / Só Avatar / Só Foto / Aleatório)
-                    Text(
-                      'Modo de exibição no perfil e Totem',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: ImageHelperService.modosExibicao.entries.map((m) {
-                        return ChoiceChip(
-                          label: Text(m.value),
-                          selected: configAtual.modoExibicao == m.key,
-                          onSelected: (_) => setDlg(() {
-                            configAtual =
-                                configAtual.copyWith(modoExibicao: m.key);
-                          }),
-                        );
-                      }).toList(),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Seletor Nativo de Foto (file_picker)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: FilledButton.tonalIcon(
-                            onPressed: processandoFoto
-                                ? null
-                                : () async {
-                                    setDlg(() {
-                                      processandoFoto = true;
-                                      erroFoto = null;
-                                    });
-                                    try {
-                                      final result = await FilePicker.pickFiles(
-                                        type: FileType.image,
-                                        withData: true,
-                                      );
-                                      if (result == null ||
-                                          result.files.isEmpty) {
-                                        if (ctx.mounted) {
-                                          setDlg(() => processandoFoto = false);
-                                        }
-                                        return;
-                                      }
-                                      final file = result.files.first;
-                                      var bytes = file.bytes;
-                                      if (bytes == null && file.path != null) {
-                                        bytes =
-                                            await readLocalFileBytes(file.path!);
-                                      }
-                                      String? comprimida;
-                                      if (bytes != null) {
-                                        comprimida = await ImageHelperService
-                                            .comprimirFotoParaBase64(bytes);
-                                      }
-                                      if (!ctx.mounted) return;
-                                      setDlg(() {
-                                        processandoFoto = false;
-                                        if (comprimida != null) {
-                                          fotoBase64Atual = comprimida;
-                                          if (configAtual.modoExibicao ==
-                                              'avatar') {
-                                            configAtual = configAtual.copyWith(
-                                                modoExibicao: 'ambos');
-                                          }
-                                        } else {
-                                          erroFoto =
-                                              'Não foi possível ler ou comprimir a imagem selecionada.';
-                                        }
-                                      });
-                                    } catch (e) {
-                                      if (ctx.mounted) {
-                                        setDlg(() {
-                                          processandoFoto = false;
-                                          erroFoto = 'Erro ao escolher foto: $e';
-                                        });
-                                      }
-                                    }
-                                  },
-                            icon: processandoFoto
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(
-                                        strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.photo_library_outlined,
-                                    size: 18),
-                            label: Text(fotoBase64Atual != null
-                                ? 'Trocar Foto'
-                                : 'Escolher Foto'),
+              width: dialogWidth,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: screenSize.height * 0.78,
+                ),
+                child: isWide
+                    ? Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          SizedBox(
+                            width: 220,
+                            child: SingleChildScrollView(child: previewColumn),
                           ),
-                        ),
-                        if (fotoBase64Atual != null) ...[
-                          const SizedBox(width: 8),
-                          IconButton(
-                            tooltip: 'Remover foto',
-                            onPressed: () =>
-                                setDlg(() => fotoBase64Atual = null),
-                            icon: Icon(Icons.delete_outline, color: cs.error),
+                          const SizedBox(width: 18),
+                          Expanded(
+                            child: SingleChildScrollView(child: customColumn),
                           ),
                         ],
-                      ],
-                    ),
-                    if (erroFoto != null) ...[
-                      const SizedBox(height: 6),
-                      Text(
-                        erroFoto!,
-                        style: TextStyle(fontSize: 12, color: cs.error),
-                      ),
-                    ],
-                    const SizedBox(height: 14),
-
-                    // Seleção visual de Avatar (30 animais Kenney)
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Avatar (${ImageHelperService.avatares.length} animais)',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ),
-                        if (avatarSelecionado != null)
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                            ),
-                            onPressed: () =>
-                                setDlg(() => avatarSelecionado = null),
-                            child: const Text('Remover avatar'),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 6),
-                    SizedBox(
-                      height: 172,
-                      child: SingleChildScrollView(
-                        child: Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: ImageHelperService.avatares.entries
-                              .map((entry) {
-                            final selected = avatarSelecionado == entry.key;
-                            return Tooltip(
-                              message: entry.value.nome,
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(12),
-                                onTap: () =>
-                                    setDlg(() => avatarSelecionado = entry.key),
-                                child: Container(
-                                  width: 58,
-                                  height: 58,
-                                  padding: const EdgeInsets.all(6),
-                                  decoration: BoxDecoration(
-                                    color: entry.value.corFundo,
-                                    borderRadius: BorderRadius.circular(12),
-                                    border: Border.all(
-                                      color: selected
-                                          ? cs.primary
-                                          : Theme.of(ctx).dividerColor,
-                                      width: selected ? 2.5 : 1,
-                                    ),
-                                  ),
-                                  child: Image.asset(
-                                    configAtual.formato == 'quadrado'
-                                        ? entry.value.squareAssetPath
-                                        : entry.value.assetPath,
-                                    fit: BoxFit.contain,
-                                    cacheWidth: 96,
-                                    errorBuilder: (_, _, _) => const Icon(
-                                      Icons.pets_rounded,
-                                      size: 24,
-                                      color: Color(0xFF1E293B),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Formato: Circular ou Quadrado
-                    Row(
-                      children: [
-                        Text(
-                          'Formato',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        SegmentedButton<String>(
-                          showSelectedIcon: false,
-                          segments: const [
-                            ButtonSegment(
-                              value: 'circular',
-                              label: Text('Circular'),
-                            ),
-                            ButtonSegment(
-                              value: 'quadrado',
-                              label: Text('Quadrado'),
-                            ),
+                      )
+                    : SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            previewColumn,
+                            const SizedBox(height: 14),
+                            customColumn,
                           ],
-                          selected: {configAtual.formato},
-                          onSelectionChanged: (sel) => setDlg(() {
-                            configAtual =
-                                configAtual.copyWith(formato: sel.first);
-                          }),
                         ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Cor do fundo
-                    Text(
-                      'Cor do fundo',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSurfaceVariant,
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        ChoiceChip(
-                          label: const Text('Padrão'),
-                          selected: configAtual.corFundo == null,
-                          onSelected: (_) => setDlg(() {
-                            configAtual =
-                                configAtual.copyWith(limparCorFundo: true);
-                          }),
-                        ),
-                        for (final c
-                            in ImageHelperService.avatarPalette.entries)
-                          InkWell(
-                            borderRadius: BorderRadius.circular(16),
-                            onTap: () => setDlg(() {
-                              configAtual =
-                                  configAtual.copyWith(corFundo: c.key);
-                            }),
-                            child: Container(
-                              width: 28,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                color: c.value,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: configAtual.corFundo == c.key
-                                      ? cs.onSurface
-                                      : Colors.transparent,
-                                  width: 2.5,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Cor da borda / detalhe
-                    Text(
-                      'Cor da borda / detalhe',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: [
-                        ChoiceChip(
-                          label: const Text('Padrão'),
-                          selected: configAtual.corDetalhe == null,
-                          onSelected: (_) => setDlg(() {
-                            configAtual =
-                                configAtual.copyWith(limparCorDetalhe: true);
-                          }),
-                        ),
-                        for (final c
-                            in ImageHelperService.avatarPalette.entries)
-                          InkWell(
-                            borderRadius: BorderRadius.circular(16),
-                            onTap: () => setDlg(() {
-                              configAtual =
-                                  configAtual.copyWith(corDetalhe: c.key);
-                            }),
-                            child: Container(
-                              width: 28,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                color: c.value,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: configAtual.corDetalhe == c.key
-                                      ? cs.onSurface
-                                      : Colors.transparent,
-                                  width: 2.5,
-                                ),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-
-                    // Adereços
-                    Text(
-                      'Adereço',
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
-                      children: ImageHelperService.aderecos.entries.map((ad) {
-                        return ChoiceChip(
-                          label: Text(ad.value),
-                          selected: configAtual.adereco == ad.key,
-                          onSelected: (_) => setDlg(() {
-                            configAtual =
-                                configAtual.copyWith(adereco: ad.key);
-                          }),
-                        );
-                      }).toList(),
-                    ),
-                  ],
-                ),
               ),
             ),
             actions: [
@@ -1025,51 +1089,117 @@ class _AlunoDetalhesModalState extends State<AlunoDetalhesModal> {
                         ),
                       ),
                       const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          _quickAddBtn(
-                            context,
-                            icon: Icons.event_available_rounded,
-                            label: 'Presença',
-                            valorText: '+1',
-                            onTap: _loading
-                                ? null
-                                : () => _adicionarTalentos(
-                                      1,
-                                      'Presença na Escola Sabatina',
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          if (constraints.maxWidth < 380) {
+                            return Column(
+                              children: [
+                                Row(
+                                  children: [
+                                    _quickAddBtn(
+                                      context,
+                                      icon: Icons.event_available_rounded,
+                                      label: 'Presença',
+                                      valorText: '+1',
+                                      onTap: _loading
+                                          ? null
+                                          : () => _adicionarTalentos(
+                                                1,
+                                                'Presença na Escola Sabatina',
+                                              ),
                                     ),
-                          ),
-                          const SizedBox(width: 8),
-                          _quickAddBtn(
-                            context,
-                            icon: Icons.menu_book_rounded,
-                            label: 'Bíblia',
-                            valorText: '+2',
-                            onTap: _loading
-                                ? null
-                                : () => _adicionarTalentos(2, 'Bíblia / Lição'),
-                          ),
-                          const SizedBox(width: 8),
-                          _quickAddBtn(
-                            context,
-                            icon: Icons.fact_check_rounded,
-                            label: 'Lição',
-                            valorText: '+5',
-                            onTap: _loading
-                                ? null
-                                : () => _adicionarTalentos(5, 'Lição Completa'),
-                          ),
-                          const SizedBox(width: 8),
-                          _quickAddBtn(
-                            context,
-                            icon: Icons.workspace_premium_rounded,
-                            label: 'Especial',
-                            valorText: '+10',
-                            onTap: _loading
-                                ? null
-                                : () => _adicionarTalentos(10, 'Atividade Especial'),
-                          ),
-                        ],
+                                    const SizedBox(width: 8),
+                                    _quickAddBtn(
+                                      context,
+                                      icon: Icons.menu_book_rounded,
+                                      label: 'Bíblia',
+                                      valorText: '+2',
+                                      onTap: _loading
+                                          ? null
+                                          : () => _adicionarTalentos(
+                                              2, 'Bíblia / Lição'),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    _quickAddBtn(
+                                      context,
+                                      icon: Icons.fact_check_rounded,
+                                      label: 'Lição',
+                                      valorText: '+5',
+                                      onTap: _loading
+                                          ? null
+                                          : () => _adicionarTalentos(
+                                              5, 'Lição Completa'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    _quickAddBtn(
+                                      context,
+                                      icon: Icons.workspace_premium_rounded,
+                                      label: 'Especial',
+                                      valorText: '+10',
+                                      onTap: _loading
+                                          ? null
+                                          : () => _adicionarTalentos(
+                                              10, 'Atividade Especial'),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              _quickAddBtn(
+                                context,
+                                icon: Icons.event_available_rounded,
+                                label: 'Presença',
+                                valorText: '+1',
+                                onTap: _loading
+                                    ? null
+                                    : () => _adicionarTalentos(
+                                          1,
+                                          'Presença na Escola Sabatina',
+                                        ),
+                              ),
+                              const SizedBox(width: 8),
+                              _quickAddBtn(
+                                context,
+                                icon: Icons.menu_book_rounded,
+                                label: 'Bíblia',
+                                valorText: '+2',
+                                onTap: _loading
+                                    ? null
+                                    : () => _adicionarTalentos(
+                                        2, 'Bíblia / Lição'),
+                              ),
+                              const SizedBox(width: 8),
+                              _quickAddBtn(
+                                context,
+                                icon: Icons.fact_check_rounded,
+                                label: 'Lição',
+                                valorText: '+5',
+                                onTap: _loading
+                                    ? null
+                                    : () => _adicionarTalentos(
+                                        5, 'Lição Completa'),
+                              ),
+                              const SizedBox(width: 8),
+                              _quickAddBtn(
+                                context,
+                                icon: Icons.workspace_premium_rounded,
+                                label: 'Especial',
+                                valorText: '+10',
+                                onTap: _loading
+                                    ? null
+                                    : () => _adicionarTalentos(
+                                        10, 'Atividade Especial'),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                       const SizedBox(height: 8),
                       OutlinedButton.icon(
